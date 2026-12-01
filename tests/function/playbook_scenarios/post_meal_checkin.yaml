@@ -1,0 +1,38 @@
+Post_Meal_Room_Entry_Checkin:
+  username: "Margaret.Miller"
+  freeze_time: "2026-11-18 12:50:00"
+  steps:
+    # 1. Generate today's Playbook (spawns Post-Lunch Check-In at 12:45)
+    - inject_event:
+        topic: "playbook.generate"
+        payload:
+          date: "2026-11-18T12:50:00"
+      validators: []
+
+    # 2. Simulate Margaret returning to her room after lunch
+    - inject_event:
+        topic: "presence.main"
+        payload:
+          room: "main"
+          state: "occupied"
+      validators: []
+
+    - wait_for_response:
+        timeout: 30
+      validators:
+        - substrings_present_any:
+            - "lunch"
+            - "Lunch"
+            - "meal"
+
+    # 3. Margaret responds positively and Max records the sentiment
+    - user_input: "Lunch was really delicious today, thank you for asking."
+      validators:
+        - semantic_criteria:
+            - "The assistant responds warmly to the resident's feedback about lunch."
+        - neo4j_node_exists:
+            label: "PlaybookItem"
+            properties:
+              category: "CHECKIN"
+              status: "COMPLETED"
+              sentiment: "POSITIVE"

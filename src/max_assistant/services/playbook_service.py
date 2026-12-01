@@ -3,7 +3,7 @@
 """
 Synthesizes a Daily Playbook each morning using Neo4j context (appointments, routines,
 family messages/news) and Care Admin guidelines, scheduling timed reminders in PersistentTimeScheduler
-and storing paced engagement items in Neo4j.
+and storing paced engagement and check-in items in Neo4j.
 """
 from datetime import datetime, timedelta
 import json
@@ -34,11 +34,11 @@ class PlaybookService:
     """Generates, syncs, and persists daily playbooks and registers required reminders."""
 
     def __init__(
-            self,
-            db_client,
-            llm: ChatOllama,
-            time_scheduler,
-            event_bus: LocalEventBus,
+        self,
+        db_client,
+        llm: ChatOllama,
+        time_scheduler,
+        event_bus: LocalEventBus,
     ):
         self.db_client = db_client
         self.llm = llm
@@ -51,7 +51,11 @@ class PlaybookService:
     async def on_playbook_generate(self, _topic: str, data: dict) -> None:
         """EventBus handler for `playbook.generate`."""
         target_date_str = data.get("date")
-        current_dt = datetime.fromisoformat(str(target_date_str)).replace(tzinfo=None) if target_date_str else datetime.now()
+        current_dt = (
+            datetime.fromisoformat(str(target_date_str)).replace(tzinfo=None)
+            if target_date_str
+            else datetime.now()
+        )
         user_id = data.get("user_id")
 
         if user_id:
@@ -70,7 +74,9 @@ class PlaybookService:
             return  # Only sync today's active Playbook
         await self.sync_daily_playbook(user_id=str(user_id), current_dt=now)
 
-    async def generate_for_all_users(self, current_dt: Optional[datetime] = None) -> List[DailyPlaybook]:
+    async def generate_for_all_users(
+        self, current_dt: Optional[datetime] = None
+    ) -> List[DailyPlaybook]:
         """Generates daily playbooks for all :User nodes in Neo4j."""
         current_dt = current_dt or datetime.now()
         res = await self.db_client.execute_query("MATCH (u:User) RETURN u.id AS id", {})
@@ -86,9 +92,9 @@ class PlaybookService:
         return playbooks
 
     async def get_or_create_playbook(
-            self,
-            user_id: str,
-            current_dt: Optional[datetime] = None,
+        self,
+        user_id: str,
+        current_dt: Optional[datetime] = None,
     ) -> Optional[DailyPlaybook]:
         """Fetches today's existing Playbook from Neo4j, or synthesizes one if missing."""
         current_dt = current_dt or datetime.now()
@@ -126,9 +132,9 @@ class PlaybookService:
         )
 
     async def get_remaining_items(
-            self,
-            user_id: str,
-            current_dt: Optional[datetime] = None,
+        self,
+        user_id: str,
+        current_dt: Optional[datetime] = None,
     ) -> Tuple[Optional[DailyPlaybook], List[PlaybookItem]]:
         """
         Non-destructively loads today's Playbook (creating it once if absent) and filters
@@ -148,8 +154,13 @@ class PlaybookService:
 
             if item.event_time:
                 event_dt = self.resolve_event_datetime(base_date, str(item.event_time))
-                if event_dt is not None and event_dt < current_dt:
-                    continue
+                if event_dt is not None:
+                    if item.category == "CHECKIN":
+                        expiry_dt = event_dt + timedelta(minutes=item.validity_minutes)
+                        if expiry_dt < current_dt:
+                            continue
+                    elif event_dt < current_dt:
+                        continue
 
             remaining.append(item)
 
@@ -166,9 +177,9 @@ class PlaybookService:
         )
 
     async def sync_daily_playbook(
-            self,
-            user_id: str,
-            current_dt: Optional[datetime] = None,
+        self,
+        user_id: str,
+        current_dt: Optional[datetime] = None,
     ) -> Optional[DailyPlaybook]:
         """
         Non-destructively reconciles today's Playbook against current Neo4j appointments/routines:
@@ -254,6 +265,11 @@ class PlaybookService:
                 status: item.status,
                 sender: item.sender,
                 room: item.room,
+                trigger_condition: item.trigger_condition,
+                linked_source_id: item.linked_source_id,
+                suggest_activities: item.suggest_activities,
+                sentiment: item.sentiment,
+                response_summary: item.response_summary,
                 updated_at: datetime($updated_at)
               }
             )
@@ -294,16 +310,18 @@ class PlaybookService:
                 self.time_scheduler.cancel_tasks(deleted_ids)
 
     async def generate_daily_playbook(
-            self,
-            user_id: str,
-            current_dt: Optional[datetime] = None,
+        self,
+        user_id: str,
+        current_dt: Optional[datetime] = None,
     ) -> Optional[DailyPlaybook]:
         """Builds a structured DailyPlaybook trimmed to the current time, persists it, and schedules reminders."""
         current_dt = current_dt or datetime.now()
         date_str = current_dt.date().isoformat()
         time_str = current_dt.time().isoformat()
 
-        logger.info(f"PlaybookService: Generating playbook for user='{user_id}' at {date_str} {time_str}...")
+        logger.info(
+            f"PlaybookService: Generating playbook for user='{user_id}' at {date_str} {time_str}..."
+        )
 
         care_cfg = await self._load_care_config(user_id)
 
@@ -327,7 +345,9 @@ class PlaybookService:
                 "item_count": len(playbook.items),
             },
         )
-        logger.info(f"PlaybookService: Playbook '{playbook.id}' created with {len(playbook.items)} items.")
+        logger.info(
+            f"PlaybookService: Playbook '{playbook.id}' created with {len(playbook.items)} items."
+        )
         return playbook
 
     async def _load_care_config(self, user_id: str) -> CareAdminConfig:
@@ -344,7 +364,9 @@ class PlaybookService:
             return CareAdminConfig.model_validate(data[0]["care_profile"])
         return CareAdminConfig()
 
-    async def _gather_daily_context(self, user_id: str, target_date: str, current_dt: datetime) -> Dict[str, Any]:
+    async def _gather_daily_context(
+        self, user_id: str, target_date: str, current_dt: datetime
+    ) -> Dict[str, Any]:
         """Queries Neo4j for today's context, filtering out passed events in Python for testability."""
         # 1. Appointments (No time logic in Cypher)
         # language=Cypher
@@ -414,12 +436,68 @@ class PlaybookService:
             "family_news": news_res.get("data", []),
         }
 
+    def _build_checkin_items(
+        self,
+        target_date: str,
+        care_cfg: CareAdminConfig,
+        existing_items: List[PlaybookItem],
+    ) -> List[PlaybookItem]:
+        """Builds deterministic CHECKIN PlaybookItems for post-meal windows and custom rules."""
+        base_date = datetime.fromisoformat(target_date).date()
+        checkins: List[PlaybookItem] = []
+
+        if care_cfg.post_meal_checkin_enabled:
+            for item in existing_items:
+                if item.category != "MEAL" or not item.event_time:
+                    continue
+                meal_dt = self.resolve_event_datetime(base_date, str(item.event_time))
+                if meal_dt is None:
+                    continue
+                checkin_dt = meal_dt + timedelta(minutes=care_cfg.post_meal_offset_minutes)
+                checkins.append(
+                    PlaybookItem(
+                        id=str(uuid.uuid4()),
+                        category="CHECKIN",
+                        title=f"Post-{item.title} Check-In",
+                        summary=f"Ask how {item.title} was and mention upcoming plans.",
+                        event_time=checkin_dt.strftime("%H:%M"),
+                        lead_minutes=0,
+                        validity_minutes=care_cfg.checkin_validity_minutes,
+                        priority=7,
+                        status="QUEUED",
+                        trigger_condition="ROOM_ENTRY",
+                        linked_source_id=item.title,
+                        suggest_activities=care_cfg.checkin_suggest_activities,
+                    )
+                )
+
+        for rule in care_cfg.checkin_windows:
+            rule_dt = self.resolve_event_datetime(base_date, rule.time)
+            normalized_time = rule_dt.strftime("%H:%M") if rule_dt is not None else rule.time
+            checkins.append(
+                PlaybookItem(
+                    id=str(uuid.uuid4()),
+                    category="CHECKIN",
+                    title=rule.title,
+                    summary=rule.prompt_goal,
+                    event_time=normalized_time,
+                    lead_minutes=0,
+                    validity_minutes=rule.validity_minutes,
+                    priority=7,
+                    status="QUEUED",
+                    trigger_condition=rule.trigger_mode,
+                    suggest_activities=rule.suggest_activities,
+                )
+            )
+
+        return checkins
+
     async def _synthesize_with_llm(
-            self,
-            user_id: str,
-            target_date: str,
-            care_cfg: CareAdminConfig,
-            context: Dict[str, Any],
+        self,
+        user_id: str,
+        target_date: str,
+        care_cfg: CareAdminConfig,
+        context: Dict[str, Any],
     ) -> DailyPlaybook:
         """Uses the LLM to produce a dementia-friendly playbook, with deterministic fallback."""
         system_prompt = (
@@ -468,23 +546,30 @@ class PlaybookService:
                     )
                 )
 
+            items.extend(self._build_checkin_items(target_date, care_cfg, items))
+
             return DailyPlaybook(
                 id=f"pb-{user_id}-{target_date}",
                 user_id=user_id,
                 date=target_date,
-                morning_summary=str(parsed.get("morning_summary") or self._build_fallback_summary(target_date, items)),
+                morning_summary=str(
+                    parsed.get("morning_summary")
+                    or self._build_fallback_summary(target_date, items)
+                ),
                 items=items,
             )
         except Exception as e:
-            logger.warning(f"PlaybookService: LLM synthesis failed ({e}); using deterministic fallback.")
+            logger.warning(
+                f"PlaybookService: LLM synthesis failed ({e}); using deterministic fallback."
+            )
             return self._deterministic_fallback(user_id, target_date, care_cfg, context)
 
     def _deterministic_fallback(
-            self,
-            user_id: str,
-            target_date: str,
-            care_cfg: CareAdminConfig,
-            context: Dict[str, Any],
+        self,
+        user_id: str,
+        target_date: str,
+        care_cfg: CareAdminConfig,
+        context: Dict[str, Any],
     ) -> DailyPlaybook:
         """Rule-based fallback generator if LLM output is unavailable or malformed."""
         items: List[PlaybookItem] = []
@@ -557,6 +642,8 @@ class PlaybookService:
                 )
             )
 
+        items.extend(self._build_checkin_items(target_date, care_cfg, items))
+
         return DailyPlaybook(
             id=f"pb-{user_id}-{target_date}",
             user_id=user_id,
@@ -575,10 +662,14 @@ class PlaybookService:
         parts = [f"Good morning! Today is {day_name}."]
         if meals:
             first_meal = meals[0]
-            parts.append(f"We start with {first_meal.title} at {first_meal.event_time or 'this morning'}.")
+            parts.append(
+                f"We start with {first_meal.title} at {first_meal.event_time or 'this morning'}."
+            )
         if required:
             first_req = required[0]
-            parts.append(f"Later on, you have {first_req.title} at {first_req.event_time or 'later today'}.")
+            parts.append(
+                f"Later on, you have {first_req.title} at {first_req.event_time or 'later today'}."
+            )
         elif not meals:
             parts.append("You have a relaxed schedule ahead today.")
         return " ".join(parts)
@@ -619,6 +710,11 @@ class PlaybookService:
                     status: item.status,
                     sender: item.sender,
                     room: item.room,
+                    trigger_condition: item.trigger_condition,
+                    linked_source_id: item.linked_source_id,
+                    suggest_activities: item.suggest_activities,
+                    sentiment: item.sentiment,
+                    response_summary: item.response_summary,
                     updated_at: datetime($updated_at)
                   }
                 )
@@ -638,8 +734,9 @@ class PlaybookService:
         )
         self._cancel_deleted_tasks(res)
 
-    async def _schedule_required_reminders(self, playbook: DailyPlaybook, care_cfg: CareAdminConfig,
-                                           current_dt: datetime) -> None:
+    async def _schedule_required_reminders(
+        self, playbook: DailyPlaybook, care_cfg: CareAdminConfig, current_dt: datetime
+    ) -> None:
         """Creates Neo4j REMINDER tasks and registers them with PersistentTimeScheduler."""
         base_date = datetime.fromisoformat(playbook.date).date()
 
@@ -664,7 +761,7 @@ class PlaybookService:
                     text=prep_text,
                     due_dt=prep_dt,
                     validity_minutes=max(item.lead_minutes, 15),
-                    current_dt=current_dt
+                    current_dt=current_dt,
                 )
 
             # For REQUIRED appointments, also schedule a departure/pickup reminder
@@ -681,7 +778,7 @@ class PlaybookService:
                         text=depart_text,
                         due_dt=depart_dt,
                         validity_minutes=30,
-                        current_dt=current_dt
+                        current_dt=current_dt,
                     )
 
             # Mark playbook item as SCHEDULED
@@ -691,13 +788,13 @@ class PlaybookService:
             )
 
     async def create_and_schedule_task(
-            self,
-            user_id: str,
-            playbook_item_id: str,
-            text: str,
-            due_dt: datetime,
-            validity_minutes: int,
-            current_dt: datetime,
+        self,
+        user_id: str,
+        playbook_item_id: str,
+        text: str,
+        due_dt: datetime,
+        validity_minutes: int,
+        current_dt: datetime,
     ) -> None:
         expires_dt = due_dt + timedelta(minutes=validity_minutes)
         # language=Cypher

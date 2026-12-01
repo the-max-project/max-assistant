@@ -14,6 +14,7 @@ PlaybookCategory = Literal[
     "OPTIONAL_ACTIVITY",
     "FAMILY_MESSAGE",
     "FAMILY_NEWS",
+    "CHECKIN",
 ]
 
 PlaybookItemStatus = Literal[
@@ -26,9 +27,24 @@ PlaybookItemStatus = Literal[
     "EXPIRED",
 ]
 
+CheckinTriggerCondition = Literal["ROOM_ENTRY", "IDLE", "ANY_BREAKPOINT"]
+CheckinSentiment = Literal["POSITIVE", "NEGATIVE", "NEUTRAL"]
+
+
+class CheckinRule(BaseNeo4jModel):
+    """Configurable standalone check-in rule defined by a Care Admin."""
+
+    title: str = "Daily Check-In"
+    time: str  # HH:MM (24-hour) or HH:MM AM/PM
+    trigger_mode: CheckinTriggerCondition = "ANY_BREAKPOINT"
+    prompt_goal: str = "Check in warmly on how the resident is feeling."
+    validity_minutes: int = 90
+    suggest_activities: bool = True
+
 
 class CareAdminConfig(BaseNeo4jModel):
     """Care-admin configuration governing event categorization and dementia pacing."""
+
     appointment_lead_minutes: int = 45
     departure_lead_minutes: int = 15
     meal_lead_minutes: int = 15
@@ -45,9 +61,17 @@ class CareAdminConfig(BaseNeo4jModel):
     )
     categorization_notes: Optional[str] = None
 
+    # Check-In Configuration
+    post_meal_checkin_enabled: bool = True
+    post_meal_offset_minutes: int = 45
+    checkin_validity_minutes: int = 90
+    checkin_suggest_activities: bool = True
+    checkin_windows: List[CheckinRule] = Field(default_factory=list)
+
 
 class PlaybookItem(BaseNeo4jModel):
     """A single actionable, scheduled, or conversational item in a user's Daily Playbook."""
+
     id: str
     category: PlaybookCategory
     title: str
@@ -62,9 +86,17 @@ class PlaybookItem(BaseNeo4jModel):
     media_url: Optional[str] = None
     room: Optional[str] = None
 
+    # Check-In specific fields
+    trigger_condition: Optional[CheckinTriggerCondition] = None
+    linked_source_id: Optional[str] = None
+    suggest_activities: bool = True
+    sentiment: Optional[CheckinSentiment] = None
+    response_summary: Optional[str] = None
+
 
 class DailyPlaybook(BaseNeo4jModel):
     """Represents a synthesized daily engagement plan for a resident."""
+
     id: str
     user_id: str
     date: str                               # YYYY-MM-DD

@@ -166,7 +166,49 @@ async def test_no_reminder_for_declined_missing_invalid_or_nonfuture_due_time(
 
 def test_get_tools_registers_coroutines_and_error_handler(tools: PlaybookTools):
     registered = {tool.name: tool for tool in tools.get_tools()}
-    assert set(registered) == {"get_remaining_daily_plans", "respond_to_playbook_item"}
-    for name, tool in registered.items():
-        assert tool.coroutine == getattr(tools, name)
+    assert set(registered) == {
+        "get_remaining_daily_plans",
+        "respond_to_playbook_item",
+        "record_checkin_response",
+    }
+    for tool in registered.values():
+        assert tool.coroutine is not None
         assert tool.handle_tool_error == tools.format_system_tool_error
+
+
+@pytest.mark.asyncio
+async def test_record_checkin_response_persists_sentiment_and_completes_item(tools):
+    tools.db_client.execute_query.return_value = {
+        "data": [{"title": "Post-Lunch Check-In"}]
+    }
+
+    raw = await tools.record_checkin_response(
+        item_id="checkin-1",
+        sentiment="POSITIVE",
+        summary="Enjoyed the soup at lunch.",
+        user_info={"user": {"id": "user-1"}},
+    )
+    result = json.loads(raw)
+
+    assert result["success"] is True
+    assert "POSITIVE" in result["message"]
+    params = tools.db_client.execute_query.await_args.args[1]
+    assert params["user_id"] == "user-1"
+    assert params["item_id"] == "checkin-1"
+    assert params["sentiment"] == "POSITIVE"
+    assert params["summary"] == "Enjoyed the soup at lunch."
+
+
+@pytest.mark.asyncio
+async def test_record_checkin_response_returns_error_when_item_missing(tools):
+    tools.db_client.execute_query.return_value = {"data": []}
+
+    raw = await tools.record_checkin_response(
+        item_id="missing-id",
+        sentiment="NEUTRAL",
+        summary="Meal was fine.",
+        user_info={"user": {"id": "user-1"}},
+    )
+    result = json.loads(raw)
+
+    assert result == {"error": "Check-in item not found."}

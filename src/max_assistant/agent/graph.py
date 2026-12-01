@@ -21,7 +21,7 @@ import uuid
 import tiktoken
 
 # Added SystemMessage to the LangChain imports
-from langchain_core.messages import HumanMessage, ToolMessage, AIMessage, ToolCall, RemoveMessage, trim_messages
+from langchain_core.messages import HumanMessage, ToolMessage, AIMessage, ToolCall, trim_messages
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 from langchain_ollama import ChatOllama
@@ -48,7 +48,7 @@ def process_and_summarize(raw_input_data):
         return f"JSON Object: {json.dumps(list(data.keys())[:3])} keys..."
 
     except (json.JSONDecodeError, TypeError):
-        # Fallback handling if it is plain text, html, or malformed
+        # Fallback handling if it is plain text, HTML, or malformed
         # Truncate safely using the slice conditional we used earlier
         clean_text = str(raw_input_data).strip()
         truncated = clean_text[:47] + "..." if len(clean_text) > 50 else clean_text
@@ -151,6 +151,7 @@ async def create_reasoning_engine(
                  "   - REMINDER: Gently announce that their reminder time has arrived.\n"
                  "   - WAKE_UP_BRIEFING: Deliver a calm morning greeting using the provided summary.\n"
                  "   - PLAYBOOK_PROMPT: Gently ask the optional activity question or share the family update.\n"
+                 "   - PLAYBOOK_CHECKIN: Ask the check-in question warmly and mention their next activity or single suggestion.\n"
                  "3. NEVER call tools during a background trigger. If asking a question, ask it and stop—wait for the user's reply on the next turn.\n"
                  "4. Output ONLY the spoken words for the user. Never read aloud internal IDs, UUIDs, tool names, markdown, or JSON."),
                 MessagesPlaceholder(variable_name="messages")
