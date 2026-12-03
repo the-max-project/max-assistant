@@ -5,6 +5,7 @@ Synthesizes a Daily Playbook each morning using Neo4j context (appointments, rou
 family messages/news) and Care Admin guidelines, scheduling timed reminders in PersistentTimeScheduler
 and storing paced engagement items in Neo4j.
 """
+import asyncio
 from datetime import datetime, timedelta
 import json
 import logging
@@ -12,8 +13,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
 from max_assistant.events.bus import (
     LocalEventBus,
@@ -36,7 +37,7 @@ class PlaybookService:
     def __init__(
             self,
             db_client,
-            llm: ChatOllama,
+            llm: BaseChatModel,
             time_scheduler,
             event_bus: LocalEventBus,
     ):
@@ -44,20 +45,31 @@ class PlaybookService:
         self.llm = llm
         self.time_scheduler = time_scheduler
         self.event_bus = event_bus
+        self._locks: Dict[Tuple[str, str], asyncio.Lock] = {}
 
         self.event_bus.subscribe(TOPIC_PLAYBOOK_GENERATE, self.on_playbook_generate)
         self.event_bus.subscribe(TOPIC_SCHEDULE_UPDATED, self.on_schedule_updated)
+
+    def _get_lock(self, user_id: str, date_str: str) -> asyncio.Lock:
+        """Returns a per-(user_id, date) lock to serialize concurrent playbook mutations."""
+        key = (user_id, date_str)
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
 
     async def on_playbook_generate(self, _topic: str, data: dict) -> None:
         """EventBus handler for `playbook.generate`."""
         target_date_str = data.get("date")
         current_dt = datetime.fromisoformat(str(target_date_str)).replace(tzinfo=None) if target_date_str else datetime.now()
         user_id = data.get("user_id")
+        force = bool(data.get("force", False))
 
         if user_id:
-            await self.generate_daily_playbook(user_id=str(user_id), current_dt=current_dt)
+            await self.generate_daily_playbook(user_id=str(user_id), current_dt=current_dt, force=force)
         else:
-            await self.generate_for_all_users(current_dt=current_dt)
+            await self.generate_for_all_users(current_dt=current_dt, force=force)
 
     async def on_schedule_updated(self, _topic: str, data: dict) -> None:
         """EventBus handler for `schedule.updated` to non-destructively sync today's Playbook."""
@@ -70,7 +82,11 @@ class PlaybookService:
             return  # Only sync today's active Playbook
         await self.sync_daily_playbook(user_id=str(user_id), current_dt=now)
 
-    async def generate_for_all_users(self, current_dt: Optional[datetime] = None) -> List[DailyPlaybook]:
+    async def generate_for_all_users(
+            self,
+            current_dt: Optional[datetime] = None,
+            force: bool = False,
+    ) -> List[DailyPlaybook]:
         """Generates daily playbooks for all :User nodes in Neo4j."""
         current_dt = current_dt or datetime.now()
         res = await self.db_client.execute_query("MATCH (u:User) RETURN u.id AS id", {})
@@ -79,7 +95,7 @@ class PlaybookService:
         for record in res.get("data", []):
             uid = record.get("id")
             if uid:
-                pb = await self.generate_daily_playbook(user_id=str(uid), current_dt=current_dt)
+                pb = await self.generate_daily_playbook(user_id=str(uid), current_dt=current_dt, force=force)
                 if pb:
                     playbooks.append(pb)
 
@@ -96,7 +112,7 @@ class PlaybookService:
         existing = await self.get_playbook(user_id=user_id, target_date=date_str)
         if existing is not None:
             return existing
-        return await self.generate_daily_playbook(user_id=user_id, current_dt=current_dt)
+        return await self.generate_daily_playbook(user_id=user_id, current_dt=current_dt, force=False)
 
     async def get_playbook(self, user_id: str, target_date: str) -> Optional[DailyPlaybook]:
         """Loads an existing Playbook and its PlaybookItems from Neo4j."""
@@ -178,10 +194,24 @@ class PlaybookService:
         """
         current_dt = current_dt or datetime.now()
         date_str = current_dt.date().isoformat()
+        async with self._get_lock(user_id, date_str):
+            return await self._sync_daily_playbook_unlocked(user_id=user_id, current_dt=current_dt)
+
+    async def _sync_daily_playbook_unlocked(
+            self,
+            user_id: str,
+            current_dt: datetime,
+    ) -> Optional[DailyPlaybook]:
+        """Internal unlocked implementation of sync_daily_playbook."""
+        date_str = current_dt.date().isoformat()
 
         existing = await self.get_playbook(user_id=user_id, target_date=date_str)
         if existing is None:
-            return await self.generate_daily_playbook(user_id=user_id, current_dt=current_dt)
+            return await self._generate_daily_playbook_unlocked(
+                user_id=user_id,
+                current_dt=current_dt,
+                force=True,
+            )
 
         care_cfg = await self._load_care_config(user_id)
         context = await self._gather_daily_context(user_id, date_str, current_dt)
@@ -297,11 +327,36 @@ class PlaybookService:
             self,
             user_id: str,
             current_dt: Optional[datetime] = None,
+            force: bool = False,
     ) -> Optional[DailyPlaybook]:
         """Builds a structured DailyPlaybook trimmed to the current time, persists it, and schedules reminders."""
         current_dt = current_dt or datetime.now()
         date_str = current_dt.date().isoformat()
+        async with self._get_lock(user_id, date_str):
+            return await self._generate_daily_playbook_unlocked(
+                user_id=user_id,
+                current_dt=current_dt,
+                force=force,
+            )
+
+    async def _generate_daily_playbook_unlocked(
+            self,
+            user_id: str,
+            current_dt: datetime,
+            force: bool = False,
+    ) -> Optional[DailyPlaybook]:
+        """Internal unlocked implementation of generate_daily_playbook."""
+        date_str = current_dt.date().isoformat()
         time_str = current_dt.time().isoformat()
+
+        if not force:
+            existing = await self.get_playbook(user_id=user_id, target_date=date_str)
+            if existing is not None and existing.items:
+                logger.info(
+                    f"PlaybookService: Playbook '{existing.id}' already exists with {len(existing.items)} items; "
+                    f"reconciling non-destructively instead of overwriting item IDs."
+                )
+                return await self._sync_daily_playbook_unlocked(user_id=user_id, current_dt=current_dt)
 
         logger.info(f"PlaybookService: Generating playbook for user='{user_id}' at {date_str} {time_str}...")
 
@@ -312,10 +367,10 @@ class PlaybookService:
 
         playbook = await self._synthesize_with_llm(user_id, date_str, care_cfg, context)
 
-        # Idempotent save: wipes out previous items and pending tasks for today
+        # Destructive save (used only on initial creation or when force=True)
         await self._persist_playbook(playbook, current_dt)
 
-        # Re-schedules only the upcoming trimmed reminders
+        # Schedules upcoming reminders
         await self._schedule_required_reminders(playbook, care_cfg, current_dt)
 
         await self.event_bus.publish(
@@ -414,6 +469,22 @@ class PlaybookService:
             "family_news": news_res.get("data", []),
         }
 
+    @staticmethod
+    def _extract_response_text(response: Any) -> str:
+        """Extracts plain text across string and multimodal content-block LLM responses."""
+        if hasattr(response, "text") and isinstance(response.text, str):
+            return response.text.strip()
+        content = getattr(response, "content", "")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            return "".join(
+                block.get("text", "") if isinstance(block, dict) else str(block)
+                for block in content
+                if not isinstance(block, dict) or block.get("type") == "text"
+            ).strip()
+        return str(content or "").strip()
+
     async def _synthesize_with_llm(
             self,
             user_id: str,
@@ -446,7 +517,7 @@ class PlaybookService:
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt),
             ])
-            raw_text = str(response.content).strip()
+            raw_text = self._extract_response_text(response)
             json_match = re.search(r"\{.*}", raw_text, re.DOTALL)
             parsed = json.loads(json_match.group(0) if json_match else raw_text)
 

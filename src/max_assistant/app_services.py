@@ -8,16 +8,16 @@ Updated to wire the LocalEventBus, PersistentTimeScheduler, and MQTT services.
 import logging
 import asyncio
 import os
-from langchain_ollama import ChatOllama
+from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableSerializable
 from typing import Tuple, Type, TypeVar, Optional
 
 from max_assistant.config import (
     NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD,
-    OLLAMA_MODEL_NAME, OLLAMA_BASE_URL
+    LLM_PROVIDER
 )
 from max_assistant.clients.neo4j_client import Neo4jClient
-from max_assistant.clients.ollama_preloader import create_llm_instance, preload_model_async
+from max_assistant.clients.llm_factory import create_llm, start_readiness
 from max_assistant.tools import ALL_TOOL_PROVIDERS
 from max_assistant.tools.registry import ToolRegistry
 from max_assistant.tools.reminder_tools import ReminderTools
@@ -54,11 +54,11 @@ class AppServices:
             self,
             private_token: str,
             db_client: Neo4jClient,
-            llm: ChatOllama,
+            llm: BaseChatModel,
             tool_registry: ToolRegistry,
             reasoning_engine: ReasoningEngine,
             llm_ready_event: asyncio.Event,
-            preload_task: asyncio.Task,
+            preload_task: Optional[asyncio.Task],
             event_bus: LocalEventBus,
             event_monitor: EventMonitor,
             time_scheduler: PersistentTimeScheduler,
@@ -169,33 +169,29 @@ class AppServices:
             cls,
             llm_ready_event: asyncio.Event,
             model_name: Optional[str] = None
-    ) -> Tuple[Neo4jClient, ChatOllama, asyncio.Task]:
-        """Initializes the Neo4j client and the Ollama LLM concurrently."""
-        logger.info("Initializing Neo4j client and LLM...")
+    ) -> Tuple[Neo4jClient, BaseChatModel, Optional[asyncio.Task]]:
+        """Initialize the model and database without waiting for model warm-up."""
+        logger.info(f"Initializing Neo4j client and LLM with Provider={LLM_PROVIDER} ...")
 
-        active_model = model_name or OLLAMA_MODEL_NAME
-        llm = create_llm_instance(active_model, OLLAMA_BASE_URL, temperature=0)
+        llm = create_llm(LLM_PROVIDER, model_name or None)
+        preload_task = start_readiness(llm, LLM_PROVIDER, llm_ready_event)
 
         try:
-            db_client, preload_task = await asyncio.gather(
-                Neo4jClient.create(NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD),
-                cls._wrap_preload_task(llm, llm_ready_event)
-            )
+            db_client = await Neo4jClient.create(NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD)
         except Exception as e:
+            if preload_task is not None:
+                preload_task.cancel()
+                await asyncio.gather(preload_task, return_exceptions=True)
             logger.critical(f"Concurrent bootstrapping failed: {e}", exc_info=True)
             raise
 
         return db_client, llm, preload_task
 
-    @staticmethod
-    async def _wrap_preload_task(llm: ChatOllama, ready_event: asyncio.Event) -> asyncio.Task:
-        """Helper wrapper to return the strong task reference directly out of gather."""
-        return asyncio.create_task(preload_model_async(llm, ready_event=ready_event))
 
     @staticmethod
     def _initialize_tool_registry(
             db_client: Neo4jClient,
-            llm: ChatOllama,
+            llm: BaseChatModel,
             time_scheduler: PersistentTimeScheduler,
             playbook_service: PlaybookService,
             event_bus: LocalEventBus,

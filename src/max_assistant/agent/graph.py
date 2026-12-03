@@ -5,7 +5,7 @@ This module defines a framework for managing conversation history and invoking a
 to generate responses. It includes mechanisms for pruning conversation history to ensure efficient interaction
 with the LLM, as well as a configurable reasoning engine implemented as a state graph.
 
-The module initializes an LLM using the ChatOllama model, constructs conversation nodes for pruning messages
+The module uses a chat model, constructs conversation nodes for pruning messages
 and generating AI responses, and builds an execution graph workflow for multi-node communication.
 The reasoning engine incorporates both stateful and asynchronous operations to handle conversational data.
 
@@ -24,11 +24,13 @@ import tiktoken
 from langchain_core.messages import HumanMessage, ToolMessage, AIMessage, ToolCall, RemoveMessage, trim_messages
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
-from langchain_ollama import ChatOllama
+from langchain_core.language_models import BaseChatModel
 from langchain_neo4j.checkpoint.aio import AsyncNeo4jSaver
 
 from max_assistant.agent.prompts import ChatPromptTemplate, MessagesPlaceholder, senior_assistant_prompt
 from max_assistant.agent.state import GraphState
+from max_assistant import config
+from max_assistant.clients.llm_factory import invoke_model
 from max_assistant.tools.registry import ToolRegistry
 from max_assistant.tools.time_tools import get_current_datetime
 from max_assistant.utils.datetime_utils import current_datetime
@@ -71,7 +73,7 @@ def count_tokens(messages: list) -> int:
 # --- Build the Graph ---
 # noinspection PyTypeChecker
 async def create_reasoning_engine(
-        llm: ChatOllama,
+        llm: BaseChatModel,
         tool_registry: ToolRegistry, ):
     """Builds the graph with pruning, model calls, and tool execution."""
 
@@ -80,7 +82,12 @@ async def create_reasoning_engine(
     tools = tool_registry.get_all_tools()
     tools.append(get_current_datetime)  # Add standalone tools
     logger.debug(f"Tools List: {tools}")
-    llm_with_tools = llm.bind_tools(tools)
+    try:
+        llm_with_tools = llm.bind_tools(tools)
+    except Exception:
+        if config.LLM_PROVIDER == "openai":
+            raise RuntimeError("OpenAI-compatible model tool binding failed.") from None
+        raise
     llm_without_tools = llm
     logger.info(f"Reasoning engine configured with {len(tools)} tools.")
 
@@ -177,7 +184,7 @@ async def create_reasoning_engine(
             logger.info(f"Calling Model: with prompt [{trimmed_messages[-1]}] ")
 
         # The 'messages' in the state now contains the user's latest input.
-        response = await chain.ainvoke({
+        response = await invoke_model(chain, {
             "user_info": state["userinfo"],
             "current_datetime": current_datetime(),
             "messages": trimmed_messages,

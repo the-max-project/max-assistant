@@ -69,6 +69,11 @@ MESSAGE_PRUNING_LIMIT = _parse_int_env("MESSAGE_PRUNING_LIMIT", 10)
 
 # --- Core Service Topologies (Ollama, Neo4j, STT) ---
 
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+
 OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "llama3")
 OLLAMA_BASE_URL = _get_required_env("OLLAMA_BASE_URL", "http://localhost:11434")
 

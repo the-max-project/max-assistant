@@ -45,7 +45,7 @@ def validate_model_capabilities(
     logger.info(f"✅ Model '{model_name}' validated — capabilities: {sorted(capabilities)}")
 
 
-def create_llm_instance(
+def create_ollama_llm_instance(
         model_name: str,
         base_url: str = "http://localhost:11434",
         temperature: float = 0.0,

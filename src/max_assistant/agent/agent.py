@@ -8,6 +8,23 @@ from max_assistant.config import DEFAULT_USERNAME, TTS_VOICE
 logger = logging.getLogger(__name__)
 
 
+def _extract_message_text(message: Any) -> str:
+    """Extracts plain text from a LangChain message across string and content-block formats."""
+    if hasattr(message, "text") and isinstance(message.text, str):
+        return message.text
+
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "") if isinstance(block, dict) else str(block)
+            for block in content
+            if not isinstance(block, dict) or block.get("type") == "text"
+        )
+    return str(content or "")
+
+
 class Agent:
     """Encapsulates the reasoning engine and handles stateless text turn delivery."""
 
@@ -86,9 +103,7 @@ class Agent:
                 # Grab the latest unified text message array update response
                 new_messages = final_state.get("messages", [])
                 if new_messages:
-                    last_message = new_messages[-1]
-                    if isinstance(last_message.content, str):
-                        return last_message.content
+                    return _extract_message_text(new_messages[-1])
                 return ""
             else:
                 logger.error(f"Engine returned invalid state type: {type(final_state)}")
