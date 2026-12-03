@@ -133,8 +133,8 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_stop_sets_running_false_and_cancels_task(self, time_scheduler):
         """Verifies that stop correctly stops the scheduler."""
-        # Mock a task
-        mock_task = AsyncMock()
+        # Mock a task - use MagicMock to avoid unawaited coroutine warnings
+        mock_task = MagicMock()
         time_scheduler._loop_task = mock_task
         
         await time_scheduler.stop()
@@ -158,8 +158,8 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_stop_handles_cron_task(self, time_scheduler):
         """Verifies that stop correctly handles cron task."""
-        # Mock a cron task
-        mock_cron_task = AsyncMock()
+        # Mock a cron task - use MagicMock to avoid unawaited coroutine warnings
+        mock_cron_task = MagicMock()
         time_scheduler._cron_task = mock_cron_task
         
         await time_scheduler.stop()
@@ -256,6 +256,9 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_set_task_status_executes_query(self, time_scheduler, mock_db_client):
         """Verifies that set_task_status executes the correct query."""
+        # Mock the execute_query to return a proper response
+        mock_db_client.execute_query.return_value = {"data": []}
+        
         await time_scheduler._set_task_status("task123", "COMPLETED")
         
         # Verify query was executed

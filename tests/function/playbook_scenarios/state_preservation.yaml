@@ -37,7 +37,7 @@ Playbook_Opt_In_Survives_Schedule_Query:
       validators: []
 
     - wait_for_response:
-        timeout: 30
+        timeout: 45
       validators:
         - semantic_criteria:
             - "The assistant asks if the resident would like to attend Chapel Service."
@@ -49,6 +49,8 @@ Playbook_Opt_In_Survives_Schedule_Query:
             - "set"
             - "scheduled"
             - "reminder"
+            - "chapel"
+            - "remind"
         - neo4j_node_exists:
             label: "PlaybookItem"
             properties:

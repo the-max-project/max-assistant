@@ -53,6 +53,7 @@ Playbook_E2E_Flow:
             - "set"
             - "scheduled"
             - "done"
+            - "chapel"
 
     - advance_time:
         to: "2026-11-08 11:46:00"

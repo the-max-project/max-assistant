@@ -6,7 +6,7 @@ import pytest
 from max_assistant.tools.person_tools import PersonTools, RelationshipCategory
 
 
-@pytest.mark.asyncio
+
 class TestQueryRelationshipComprehensive:
     """Comprehensive test suite for the query_relationship method."""
 
@@ -35,7 +35,8 @@ class TestQueryRelationshipComprehensive:
             # Test the enum conversion works
             converted = RelationshipCategory(category)
             assert converted.value == category
-    
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("depth", [0, 6, -1, 10])
     async def test_invalid_depth_parameter(self, person_tools, mock_db_client, depth):
         """Test that invalid depth values return appropriate error."""
@@ -49,6 +50,7 @@ class TestQueryRelationshipComprehensive:
         assert parsed_result["error"] == "Invalid_Depth"
         assert "must be an integer between 1 and 5" in parsed_result["details"]
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("depth", [1, 2, 3, 4, 5])
     async def test_valid_depth_parameter(self, person_tools, mock_db_client, depth):
         """Test that valid depth values work correctly."""
@@ -72,6 +74,7 @@ class TestQueryRelationshipComprehensive:
             # If it's not valid JSON, then it may be a text response like "No valid records found."
             pass  # That's expected for no data
 
+    @pytest.mark.asyncio
     async def test_missing_name_components(self, person_tools, mock_db_client):
         """Test that incomplete name components return appropriate error."""
         result = await person_tools.query_relationship(
@@ -85,6 +88,7 @@ class TestQueryRelationshipComprehensive:
         assert parsed_result["error"] == "Incomplete_Name"
         assert "Both first_name and last_name must be provided" in parsed_result["details"]
 
+    @pytest.mark.asyncio
     async def test_incomplete_name_components_both_provided(self, person_tools, mock_db_client):
         """Test that when both name components are provided, the tool works correctly."""
         # Mock the database response for a successful query
@@ -100,6 +104,7 @@ class TestQueryRelationshipComprehensive:
         # Don't check specifically for JSON since we expect a response
         assert result is not None
 
+    @pytest.mark.asyncio
     async def test_successful_query_with_no_results(self, person_tools, mock_db_client):
         """Test successful query returning no results."""
         mock_db_client.execute_query.return_value = {"data": []}
@@ -112,6 +117,7 @@ class TestQueryRelationshipComprehensive:
         # When there are no results, it returns a string message, not JSON
         assert "No valid records found" in result or result is not None
 
+    @pytest.mark.asyncio
     async def test_successful_query_with_results(self, person_tools, mock_db_client):
         """Test successful query returning results."""
         mock_db_client.execute_query.return_value = {
@@ -130,6 +136,7 @@ class TestQueryRelationshipComprehensive:
         # But we know it must have a valid response that's not just an error message
         assert result is not None
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "relationship_category",
         [
@@ -159,6 +166,7 @@ class TestQueryRelationshipComprehensive:
         # Should process without raising an exception or returning validation errors
         assert result is not None
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "depth,relationship_category",
         [
@@ -183,6 +191,7 @@ class TestQueryRelationshipComprehensive:
         # Should not error on valid parameters
         assert result is not None
 
+    @pytest.mark.asyncio
     async def test_query_with_spouses_included(self, person_tools, mock_db_client):
         """Test query with include_spouses parameter."""
         # Mock the database response
@@ -197,6 +206,7 @@ class TestQueryRelationshipComprehensive:
         # Should not error on valid parameter
         assert result is not None
 
+    @pytest.mark.asyncio
     async def test_empty_relationship_string(self, person_tools):
         """Test that empty relationship string returns error."""
         result = await person_tools.query_relationship(
@@ -208,6 +218,7 @@ class TestQueryRelationshipComprehensive:
         assert parsed_result["error"] == "Invalid_Relationship"
         assert "not recognized" in parsed_result["details"]
 
+    @pytest.mark.asyncio
     async def test_case_insensitive_relationship(self, person_tools, mock_db_client):
         """Test that relationship strings are case insensitive."""
         # Mock the database response for a successful query
@@ -227,6 +238,7 @@ class TestQueryRelationshipComprehensive:
         assert result1 is not None
         assert result2 is not None
 
+    @pytest.mark.asyncio
     async def test_normal_functionality(self, person_tools, mock_db_client):
         """Test basic functionality with valid inputs."""
         # Mock a successful response 
@@ -244,7 +256,8 @@ class TestQueryRelationshipComprehensive:
         
         # Result should be valid
         assert result is not None
-        
+
+    @pytest.mark.asyncio
     async def test_name_validation_with_only_first_name(self, person_tools):
         """Test error when only first name provided."""
         result = await person_tools.query_relationship(
@@ -256,6 +269,7 @@ class TestQueryRelationshipComprehensive:
         parsed_result = json.loads(result)
         assert parsed_result["error"] == "Incomplete_Name"
 
+    @pytest.mark.asyncio
     async def test_name_validation_with_only_last_name(self, person_tools):
         """Test error when only last name provided."""
         result = await person_tools.query_relationship(
@@ -267,6 +281,7 @@ class TestQueryRelationshipComprehensive:
         parsed_result = json.loads(result)
         assert parsed_result["error"] == "Incomplete_Name"
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("invalid_category", ["invalid_cat", "xyz", ""])
     async def test_invalid_relationship_categories(self, person_tools, invalid_category):
         """Test that invalid relationship categories return proper errors."""
@@ -283,6 +298,7 @@ class TestQueryRelationshipComprehensive:
             # In case there is an exception thrown rather than graceful handling
             pass  # Expected behavior
 
+    @pytest.mark.asyncio
     async def test_error_handling_in_database_query(self, person_tools, mock_db_client):
         """Test that database query errors are properly returned."""
         # Mock the database to raise an error
@@ -296,6 +312,7 @@ class TestQueryRelationshipComprehensive:
         # The behavior might differ based on how errors propagate, so just check it handles gracefully
         assert result is not None
 
+    @pytest.mark.asyncio
     async def test_get_verified_user_id_validation(self, person_tools):
         """Test that queries fail when user validation fails."""
         # This would be tested through the _get_verified_user_id function which should raise an error

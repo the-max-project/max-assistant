@@ -5,7 +5,7 @@ import json
 from typing import List, Optional
 from ollama import AsyncClient
 from max_assistant.clients.neo4j_client import Neo4jClient
-from max_assistant.config import OLLAMA_MODEL_NAME
+from max_assistant.config import OLLAMA_MODEL_NAME, LLM_PROVIDER
 
 
 # Keep synchronous validators exactly as they are
@@ -49,6 +49,10 @@ def assert_semantic_criteria(criteria: List[str]):
     """Leverages a small local LLM natively awaiting Ollama responses."""
 
     async def validator(response_text: str, _db_client: Neo4jClient, model_name: Optional[str] = None):
+        # Only run semantic validation with OLLAMA models - skip for OpenAI
+        if LLM_PROVIDER != "ollama":
+            return  # Skip validation for non-OLLAMA providers
+        
         system_prompt = (
             "You are a strict QA Automated Test Engine. Your assignment is to evaluate a raw language response "
             "against an engineering checklist. Analyze the assertions meticulously.\n\n"

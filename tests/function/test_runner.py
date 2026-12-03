@@ -13,7 +13,7 @@ from langchain_neo4j.checkpoint.aio import AsyncNeo4jSaver
 from max_assistant.app_services import AppServices
 from max_assistant.agent.session_mgr import session_manager
 from max_assistant.agent.agent import Agent
-from max_assistant.config import OLLAMA_BASE_URL
+from max_assistant.config import OLLAMA_BASE_URL, LLM_PROVIDER
 from max_assistant.tools import PersonTools
 from max_assistant.utils.checkpoints import async_dump_thread_transcript
 from tests.function.types import ScenarioResult, StepResult
@@ -23,7 +23,17 @@ from tests.function.conftest import SEMANTIC_VALIDATOR_MODEL
 _ACTIVE_MODEL: Optional[str] = None
 
 
-async def unload_ollama_model(model_name: str, base_url: str = OLLAMA_BASE_URL) -> None:
+async def unload_model(model_name: str, provider: str = LLM_PROVIDER, base_url: str = OLLAMA_BASE_URL) -> None:
+    """Unloads a model from memory based on the provider type."""
+    if provider == "ollama":
+        _unload_ollama_model(model_name, base_url)
+    # For OpenAI, there's no need to unload as it's not managed in VRAM like Ollama
+    # This function can be extended for other providers as needed
+    else:
+        print(f"[INFO] No unloading required for {provider} provider.")
+
+
+def _unload_ollama_model(model_name: str, base_url: str = OLLAMA_BASE_URL) -> None:
     """Sends keep_alive: 0 to Ollama's generate API to immediately evict the model from VRAM."""
     def _post_unload():
         endpoint = f"{base_url.rstrip('/')}/api/generate"
@@ -41,7 +51,41 @@ async def unload_ollama_model(model_name: str, base_url: str = OLLAMA_BASE_URL) 
         except Exception as exc:
             print(f"[OLLAMA WARN] Failed to evict model '{model_name}': {exc}")
 
-    await asyncio.to_thread(_post_unload)
+    asyncio.run(asyncio.to_thread(_post_unload))
+
+# Global tracker for the model currently resident in memory
+_ACTIVE_MODEL: Optional[str] = None
+
+
+async def unload_model(model_name: str, provider: str = LLM_PROVIDER, base_url: str = OLLAMA_BASE_URL) -> None:
+    """Unloads a model from memory based on the provider type."""
+    if provider == "ollama":
+        _unload_ollama_model(model_name, base_url)
+    # For OpenAI, there's no need to unload as it's not managed in VRAM like Ollama
+    # This function can be extended for other providers as needed
+    else:
+        print(f"[INFO] No unloading required for {provider} provider.")
+
+
+def _unload_ollama_model(model_name: str, base_url: str = OLLAMA_BASE_URL) -> None:
+    """Sends keep_alive: 0 to Ollama's generate API to immediately evict the model from VRAM."""
+    def _post_unload():
+        endpoint = f"{base_url.rstrip('/')}/api/generate"
+        payload = json.dumps({"model": model_name, "keep_alive": 0}).encode("utf-8")
+        req = request.Request(
+            endpoint,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with request.urlopen(req, timeout=10.0) as resp:
+                resp.read()
+            print(f"[OLLAMA] Successfully evicted model '{model_name}' from VRAM.")
+        except Exception as exc:
+            print(f"[OLLAMA WARN] Failed to evict model '{model_name}': {exc}")
+
+    asyncio.run(asyncio.to_thread(_post_unload))
 
 
 async def execute_scenario_workflow(
@@ -64,7 +108,7 @@ async def execute_scenario_workflow(
     # Evict the prior model when the model changes across scenario runs
     if previous_model is not None and _ACTIVE_MODEL != model_name:
         print(f"\n[MODEL ROTATION] Switching from '{previous_model}' to '{model_name}'. Unloading previous model...")
-        await unload_ollama_model(previous_model)
+        await unload_model(previous_model, LLM_PROVIDER)
 
     _ACTIVE_MODEL = model_name
 
@@ -118,7 +162,8 @@ async def execute_scenario_workflow(
         print("\n" + "=" * 80)
         print(f" WORKING THREAD ID : {thread_id}")
         print(f" USERNAME          : {username}")
-        print(f" OLLAMA MODEL      : {model_name}")
+        print(f" LLM PROVIDER      : {LLM_PROVIDER}")
+        print(f" MODEL             : {model_name}")
         print(f" Testcase          : {testcase_name}")
         print("=" * 80 + "\n")
 

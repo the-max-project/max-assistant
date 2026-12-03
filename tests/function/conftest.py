@@ -37,7 +37,7 @@ else:
     print(f"[TEST SETUP] Warning: Root env file not found at {local_env}")
 
 from tests.function.validators import build_steps_from_yaml
-from max_assistant.config import OLLAMA_MODEL_NAME, NEO4J_URI, OLLAMA_BASE_URL
+from max_assistant.config import OLLAMA_MODEL_NAME, NEO4J_URI, OLLAMA_BASE_URL, LLM_PROVIDER
 
 # Define models to test (override via env var or list here)
 MODELS_TO_TEST = [
@@ -122,13 +122,16 @@ def ensure_required_services_are_alive():
         )
 
     # 3. Audit Target LLM Availability
-    missing_models = [m for m in MODELS_TO_TEST if not verify_ollama_model_pulled(OLLAMA_BASE_URL, m)]
-    if missing_models:
-        pytest.exit(
-            f"\n❌ The following models are not pulled in Ollama: {missing_models}\n"
-            f"Please run `ollama pull <model>` for missing models.\n",
-            returncode=1
-        )
+    if LLM_PROVIDER == "ollama":
+        missing_models = [m for m in MODELS_TO_TEST if not verify_ollama_model_pulled(OLLAMA_BASE_URL, m)]
+        if missing_models:
+            pytest.exit(
+                f"\n❌ The following models are not pulled in Ollama: {missing_models}\n"
+                f"Please run `ollama pull <model>` for missing models.\n",
+                returncode=1
+            )
+    else:
+        print(f"[INFO] Skipping OLLAMA model verification for {LLM_PROVIDER} provider")
 
     print("[PRE-FLIGHT] Environment checks healthy. Launching framework test grid.\n")
 
@@ -145,7 +148,7 @@ def cleanup_ollama_models_at_session_end():
 
     # 2. Teardown: Runs after all test suites and scenarios complete
 
-    from tests.function.test_runner import unload_ollama_model, get_active_model
+    from tests.function.test_runner import unload_model, get_active_model
 
     print("\n" + "=" * 80)
     print(" [TEARDOWN] Evicting active test runner & validator models from VRAM...")
@@ -167,7 +170,7 @@ def cleanup_ollama_models_at_session_end():
 
         # Evict each model
         for model in models_to_evict:
-            await unload_ollama_model(model, base_url=OLLAMA_BASE_URL)
+            await unload_model(model, base_url=OLLAMA_BASE_URL)
 
     try:
         # Run asynchronous unload call within teardown

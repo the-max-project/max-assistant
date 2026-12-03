@@ -10,15 +10,26 @@ from tests.function.types import ScenarioResult
 
 async def _cleanup_stale_playbook_tasks() -> None:
     """Removes leftover PENDING playbook tasks from previous test runs."""
-    async with await Neo4jClient.create(
-        uri=NEO4J_URI,
-        user=NEO4J_USERNAME,
-        password=NEO4J_PASSWORD,
-    ) as db_client:
+    db_client = await Neo4jClient.create(NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD)
+    try:
         await db_client.execute_query(
-            "MATCH (t:Task {source: 'PLAYBOOK', status: 'PENDING'}) DETACH DELETE t",
+            """
+            MATCH (p:Playbook)
+            OPTIONAL MATCH (p)-[:HAS_ITEM]->(pi:PlaybookItem)
+            DETACH DELETE pi, p
+            """,
             {},
         )
+        await db_client.execute_query(
+            """
+            MATCH (t:Task)
+            WHERE t.source = 'PLAYBOOK' OR t.status = 'PENDING'
+            DETACH DELETE t
+            """,
+            {},
+        )
+    finally:
+        await db_client.close()
 
 
 @pytest.mark.asyncio
