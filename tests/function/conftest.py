@@ -170,7 +170,7 @@ def cleanup_ollama_models_at_session_end():
 
         # Evict each model
         for model in models_to_evict:
-            await unload_model(model, base_url=OLLAMA_BASE_URL)
+            await unload_model(model, provider=LLM_PROVIDER, base_url=OLLAMA_BASE_URL)
 
     try:
         # Run asynchronous unload call within teardown

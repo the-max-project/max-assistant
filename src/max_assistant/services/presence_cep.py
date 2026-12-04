@@ -263,6 +263,7 @@ class PresenceCEPWorker:
             if self._sleep_state == "asleep":
                 await self._publish_sleep_state(client, "awake", user_id, now)
 
+        # Add the new event to history
         self._sensor_history.append({
             "room": room,
             "sensor": device_type,
@@ -278,11 +279,18 @@ class PresenceCEPWorker:
             if (now - evt["timestamp"]) <= 60
         ]
 
+        # Only evaluate sequences after adding the new event
         await self._evaluate_sequences(client, now)
 
     async def _evaluate_sequences(self, client: aiomqtt.Client, current_time: float):
         """Checks if recent sensor events satisfy configured sequence steps in order."""
+        # Track if any rule was successfully matched and processed to prevent duplicate processing
+        rule_processed = False
+        
         for rule in self._rules:
+            if rule_processed:
+                break
+                
             sequence = rule.get("sequence", [])
             if not sequence:
                 continue
@@ -296,7 +304,6 @@ class PresenceCEPWorker:
             if matched:
                 # Deduplicate repeated triggers for the same room/state
                 if self._last_published_state.get(target_room) == target_state:
-                    self._sensor_history.clear()
                     break
 
                 self._last_published_state[target_room] = target_state
@@ -317,6 +324,7 @@ class PresenceCEPWorker:
                 )
 
                 self._sensor_history.clear()
+                rule_processed = True
                 break
 
     def _match_sequence(self, sequence: List[Dict[str, Any]], max_window: float, current_time: float):
@@ -340,6 +348,7 @@ class PresenceCEPWorker:
             req_state = step.get("state")
 
             found = False
+            # Start search from the last matched position to maintain order
             for i in range(search_idx, len(relevant_events)):
                 evt = relevant_events[i]
                 name_matches = (req_name is None) or (evt.get("name") == req_name)
