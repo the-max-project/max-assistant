@@ -16,6 +16,7 @@ import uuid
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from max_assistant.clients.llm_factory import extract_response_text
 from max_assistant.events.bus import (
     LocalEventBus,
     TOPIC_PLAYBOOK_GENERATE,
@@ -469,21 +470,9 @@ class PlaybookService:
             "family_news": news_res.get("data", []),
         }
 
-    @staticmethod
-    def _extract_response_text(response: Any) -> str:
-        """Extracts plain text across string and multimodal content-block LLM responses."""
-        if hasattr(response, "text") and isinstance(response.text, str):
-            return response.text.strip()
-        content = getattr(response, "content", "")
-        if isinstance(content, str):
-            return content.strip()
-        if isinstance(content, list):
-            return "".join(
-                block.get("text", "") if isinstance(block, dict) else str(block)
-                for block in content
-                if not isinstance(block, dict) or block.get("type") == "text"
-            ).strip()
-        return str(content or "").strip()
+    def _extract_response_text(self, response: Any) -> str:
+        """Extracts plain text across provider response formats."""
+        return extract_response_text(response, llm=self.llm).strip()
 
     async def _synthesize_with_llm(
             self,

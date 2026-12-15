@@ -11,8 +11,8 @@ access to all tools provided by the registered providers.
 import logging
 from typing import List, Optional, Type, TypeVar
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool
-from langchain_ollama import ChatOllama
 
 from max_assistant.clients.neo4j_client import Neo4jClient
 from max_assistant.tools.base_provider import BaseToolProvider
@@ -27,7 +27,7 @@ class ToolRegistry:
     A registry to manage the collection and initialization of tool providers.
     """
 
-    def __init__(self, db_client: Neo4jClient, llm: ChatOllama):
+    def __init__(self, db_client: Neo4jClient, llm: BaseChatModel):
         self.db_client = db_client
         self.llm = llm
         self._providers: List[BaseToolProvider] = []

@@ -9,8 +9,8 @@ import json
 import logging
 from typing import Annotated, Any, Dict
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import StructuredTool
-from langchain_ollama import ChatOllama
 from langgraph.prebuilt import InjectedState
 from pydantic import ValidationError
 
@@ -91,7 +91,7 @@ class PersonTools(BaseToolProvider):
         },
     }
 
-    def __init__(self, db_client: Neo4jClient, llm: ChatOllama | None = None):
+    def __init__(self, db_client: Neo4jClient, llm: BaseChatModel | None = None):
         """Initializes the toolset with a specific Neo4j client."""
         super().__init__(db_client, llm)
         logger.debug("PersonTools initialized with a Neo4j client.")

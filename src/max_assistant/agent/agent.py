@@ -3,26 +3,15 @@
 import logging
 from uuid import uuid4
 from typing import Dict, Any, Optional
+from max_assistant.clients.llm_factory import extract_response_text
 from max_assistant.config import DEFAULT_USERNAME, TTS_VOICE
 
 logger = logging.getLogger(__name__)
 
 
 def _extract_message_text(message: Any) -> str:
-    """Extracts plain text from a LangChain message across string and content-block formats."""
-    if hasattr(message, "text") and isinstance(message.text, str):
-        return message.text
-
-    content = getattr(message, "content", "")
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            block.get("text", "") if isinstance(block, dict) else str(block)
-            for block in content
-            if not isinstance(block, dict) or block.get("type") == "text"
-        )
-    return str(content or "")
+    """Extracts plain text from a LangChain message across provider formats."""
+    return extract_response_text(message)
 
 
 class Agent:

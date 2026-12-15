@@ -8,8 +8,8 @@ import logging
 from typing import List, Type, Dict, Any
 
 from pydantic import BaseModel, ValidationError
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, ToolException
-from langchain_ollama import ChatOllama
 
 from max_assistant.clients.neo4j_client import Neo4jClient, Neo4jClientError, Neo4jCircuitBreakerError
 from max_assistant.utils.decorators import requires_db
@@ -22,7 +22,7 @@ class BaseToolProvider:
     Abstract base class for a class that provides tools.
     This helps with type hinting and structure.
     """
-    def __init__(self, db_client: Neo4jClient, llm: ChatOllama | None = None):
+    def __init__(self, db_client: Neo4jClient, llm: BaseChatModel | None = None):
         self.db_client = db_client
         self.llm = llm
 

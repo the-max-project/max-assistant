@@ -29,8 +29,7 @@ from langchain_neo4j.checkpoint.aio import AsyncNeo4jSaver
 
 from max_assistant.agent.prompts import ChatPromptTemplate, MessagesPlaceholder, senior_assistant_prompt
 from max_assistant.agent.state import GraphState
-from max_assistant import config
-from max_assistant.clients.llm_factory import invoke_model
+from max_assistant.clients.llm_factory import bind_tools, invoke_model
 from max_assistant.tools.registry import ToolRegistry
 from max_assistant.tools.time_tools import get_current_datetime
 from max_assistant.utils.datetime_utils import current_datetime
@@ -82,12 +81,7 @@ async def create_reasoning_engine(
     tools = tool_registry.get_all_tools()
     tools.append(get_current_datetime)  # Add standalone tools
     logger.debug(f"Tools List: {tools}")
-    try:
-        llm_with_tools = llm.bind_tools(tools)
-    except Exception:
-        if config.LLM_PROVIDER == "openai":
-            raise RuntimeError("OpenAI-compatible model tool binding failed.") from None
-        raise
+    llm_with_tools = bind_tools(llm, tools)
     llm_without_tools = llm
     logger.info(f"Reasoning engine configured with {len(tools)} tools.")
 
@@ -188,7 +182,7 @@ async def create_reasoning_engine(
             "user_info": state["userinfo"],
             "current_datetime": current_datetime(),
             "messages": trimmed_messages,
-        })
+        }, llm=llm)
 
         if response.tool_calls:
             logger.info(f"◀◀◀ [Tool Call] {response.tool_calls}")

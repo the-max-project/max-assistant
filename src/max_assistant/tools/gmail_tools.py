@@ -23,7 +23,7 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from langchain_ollama import ChatOllama
+from langchain_core.language_models import BaseChatModel
 from langgraph.prebuilt import InjectedState
 from langchain_core.tools import StructuredTool
 
@@ -45,7 +45,7 @@ class GmailTools(BaseToolProvider):
     It requires a Neo4jClient to store and retrieve user credentials.
     """
 
-    def __init__(self, db_client: Neo4jClient, llm: ChatOllama = None):
+    def __init__(self, db_client: Neo4jClient, llm: BaseChatModel | None = None):
         """
         Initializes the toolset with a Neo4j client.
         """

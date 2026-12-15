@@ -10,11 +10,16 @@ import logging
 import asyncio
 from typing import Annotated
 
-from langchain_ollama import ChatOllama
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import InjectedState
 
+from max_assistant.clients.llm_factory import (
+    bind_generation_params,
+    extract_response_text,
+    get_response_metadata,
+)
 from max_assistant.clients.neo4j_client import Neo4jClient, Neo4jCircuitBreakerError, Neo4jClientError
 from max_assistant.tools.registry import BaseToolProvider
 from max_assistant.utils.decorators import requires_db
@@ -105,7 +110,7 @@ class GeneralQueryTools(BaseToolProvider):
     A toolset that uses an LLM to dynamically generate and execute
     Cypher queries for ad-hoc questions.
     """
-    def __init__(self, db_client: Neo4jClient, llm: ChatOllama):
+    def __init__(self, db_client: Neo4jClient, llm: BaseChatModel):
         """
         Initializes the toolset with a Neo4j client and an LLM.
         """
@@ -144,17 +149,14 @@ class GeneralQueryTools(BaseToolProvider):
             ("human", "{question}")
         ])
 
-        self.bound_llm = llm.bind(
-            # a model just for query generation could be specified here
-            options={
-                "temperature": 0.0,
-                "num_predict": 2048,
-            },
+        self.bound_llm = bind_generation_params(
+            llm,
+            temperature=0.0,
+            max_tokens=2048,
         )
         self.cypher_generation_chain = CHAT_CYPHER_PROMPT | self.bound_llm
         logger.debug("GeneralQueryTools initialized.")
 
-    @staticmethod
     @staticmethod
     def _parse_cypher_from_response(response_content: str) -> str:
         """
@@ -228,38 +230,36 @@ class GeneralQueryTools(BaseToolProvider):
                 logger.error("LLM Cypher generation timed out.")
                 return json.dumps({"error": "Query generation took too long."})
 
-            # --- CHECK FINISH REASON ---
-            metadata = getattr(ai_response, "response_metadata", {})
-            # Ollama populates 'done_reason'; OpenAI/standard providers use 'finish_reason'
-            finish_reason = (
-                    metadata.get("done_reason")
-                    or metadata.get("finish_reason")
-                    or getattr(ai_response, "additional_kwargs", {}).get("finish_reason")
-            )
-
-            if finish_reason == "length":
-                eval_count = metadata.get("eval_count", "unknown")
-                logger.error(
-                    f"ABNORMAL TERMINATION: Cypher generation ended due to TOKEN EXHAUSTION "
-                    f"(hit num_predict limit of {eval_count} tokens)."
+            # --- CHECK FINISH REASON (PROVIDER-AGNOSTIC) ---
+            response_meta = get_response_metadata(ai_response, llm=self.llm)
+            if response_meta.truncated:
+                token_count = (
+                    response_meta.output_tokens
+                    if response_meta.output_tokens is not None
+                    else "unknown"
                 )
-            elif finish_reason not in ("stop", None):
+                logger.error(
+                    "ABNORMAL TERMINATION: Cypher generation ended due to TOKEN EXHAUSTION "
+                    f"(reason='{response_meta.finish_reason}', output_tokens={token_count})."
+                )
+            elif response_meta.finish_reason not in ("stop", None):
                 logger.warning(
-                    f"ABNORMAL TERMINATION: Cypher generation stopped unexpectedly with reason: '{finish_reason}'.")
+                    "ABNORMAL TERMINATION: Cypher generation stopped unexpectedly "
+                    f"with reason: '{response_meta.finish_reason}'."
+                )
             else:
-                logger.debug(f"Cypher generation completed normally (reason: {finish_reason}).")
+                logger.debug(
+                    f"Cypher generation completed normally (reason: {response_meta.finish_reason})."
+                )
 
-            # Handle both string output and AIMessage objects safely
-            raw_text = ai_response.content if hasattr(ai_response, "content") else str(ai_response)
+            raw_text = extract_response_text(ai_response, llm=self.llm)
             logger.info(f"RAW LLM CYPHER RESPONSE:\n{raw_text}")
 
-            # If the model put the entire response inside think tags, strip them
-            clean_text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
-
-            # If content was empty, check additional_kwargs or fallback
-            if not clean_text and hasattr(ai_response, "additional_kwargs"):
-                clean_text = ai_response.additional_kwargs.get("thinking", "").strip()
-
+            clean_text = extract_response_text(
+                ai_response,
+                llm=self.llm,
+                strip_thinking=True,
+            ).strip()
             logger.info(f"Clean LLM CYPHER RESPONSE:\n{clean_text}")
 
             cypher_query = self._parse_cypher_from_response(clean_text)
