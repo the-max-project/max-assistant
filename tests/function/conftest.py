@@ -6,7 +6,7 @@ import socket
 from urllib import request
 import pytest
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 
 import yaml
 from dotenv import load_dotenv
@@ -36,9 +36,18 @@ if local_env.exists():
 else:
     print(f"[TEST SETUP] Warning: Root env file not found at {local_env}")
 
+from tests.function.time_utils import fetch_data_epoch
 from tests.function.validators import build_steps_from_yaml
 from max_assistant.clients.llm_factory import load_llm_config
-from max_assistant.config import OLLAMA_MODEL_NAME, NEO4J_URI, OLLAMA_BASE_URL, LLM_PROVIDER
+from max_assistant.clients.neo4j_client import Neo4jClient
+from max_assistant.config import (
+    OLLAMA_MODEL_NAME,
+    NEO4J_URI,
+    NEO4J_USERNAME,
+    NEO4J_PASSWORD,
+    OLLAMA_BASE_URL,
+    LLM_PROVIDER,
+)
 
 DEFAULT_OLLAMA_MODEL = load_llm_config().resolve_model_name(
     "ollama",
@@ -141,6 +150,21 @@ def ensure_required_services_are_alive():
         print(f"[INFO] Skipping OLLAMA model verification for {LLM_PROVIDER} provider")
 
     print("[PRE-FLIGHT] Environment checks healthy. Launching framework test grid.\n")
+
+
+@pytest.fixture(scope="session")
+def data_epoch() -> date:
+    """Fetches the seed dataset epoch from Neo4j once per functional test session."""
+    async def _load() -> date:
+        client = await Neo4jClient.create(NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD)
+        try:
+            return await fetch_data_epoch(client)
+        finally:
+            await client.close()
+
+    epoch = asyncio.run(_load())
+    print(f"\n[PRE-FLIGHT] Resolved Neo4j dataset epoch: {epoch.isoformat()} ({epoch.strftime('%A')})")
+    return epoch
 
 
 @pytest.fixture(scope="session", autouse=True)

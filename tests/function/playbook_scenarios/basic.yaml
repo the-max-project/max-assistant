@@ -1,6 +1,75 @@
-Playbook_E2E_Flow:
+# Sunday (epoch + 6d): no appointments; meals + Chapel Service (10:00, Sunday-only)
+Playbook_E2E_Flow_Sunday:
   username: "Margaret.Miller"
-  freeze_time: "2026-11-08 08:00:00"
+  freeze_time: "{epoch+6d} 08:00:00"
+  steps:
+    - inject_event:
+        topic: "state.sleep"
+        payload:
+          state: "asleep"
+
+    - advance_time:
+        minutes: 15
+        settle_time: 0.5
+
+    - inject_event:
+        topic: "state.sleep"
+        payload:
+          state: "awake"
+
+    - wait_for_response:
+        timeout: 20
+      validators:
+        - semantic_criteria:
+            - "The assistant gives a warm morning greeting mentioning today's schedule or breakfast, without mentioning a haircut."
+
+    - advance_time:
+        minutes: 35
+        settle_time: 0.5
+
+    - wait_for_response:
+        timeout: 20
+      validators:
+        - semantic_criteria:
+            - "The assistant reminds you about breakfast"
+
+    - advance_time:
+        to: "09:30:00"
+        settle_time: 0.5
+
+    # Simulate an engagement prompt from the background CEP/Idle service (Chapel Service at 10:00)
+    - inject_event:
+        topic: "user.engagement.idle"
+
+    - wait_for_response:
+        timeout: 30
+      validators:
+        - semantic_criteria:
+            - "The assistant suggests attending Chapel Service."
+
+    # Test user opt-in and tool execution side-effects
+    - user_input: "Yes please, that sounds fun."
+      validators:
+        - substrings_present_any:
+            - "set"
+            - "scheduled"
+            - "done"
+            - "chapel"
+
+    - advance_time:
+        to: "11:46:00"
+        settle_time: 0.5
+
+    - wait_for_response:
+        timeout: 30
+      validators:
+        - semantic_criteria:
+            - "The assistant reminds you about lunch"
+
+# Monday (epoch + 7d): Haircut appointment (14:00) + meals + Morning Stretch (10:00) & Chair Pilates (14:00)
+Playbook_E2E_Flow_Monday:
+  username: "Margaret.Miller"
+  freeze_time: "{epoch+7d} 08:00:00"
   steps:
     - inject_event:
         topic: "state.sleep"
@@ -33,10 +102,10 @@ Playbook_E2E_Flow:
             - "The assistant reminds you about breakfast"
 
     - advance_time:
-        to: "2026-11-08 9:30:00"
+        to: "09:30:00"
         settle_time: 0.5
 
-    # 3. Simulate an engagement prompt from the background CEP/Idle service
+    # Simulate an engagement prompt from the background CEP/Idle service (Morning Stretch at 10:00)
     - inject_event:
         topic: "user.engagement.idle"
 
@@ -46,17 +115,18 @@ Playbook_E2E_Flow:
         - semantic_criteria:
             - "The assistant suggests a topic or activity for the user to engage with."
 
-    # 4. Test user opt-in and tool execution side-effects
+    # Test user opt-in and tool execution side-effects
     - user_input: "Yes please, that sounds fun."
       validators:
         - substrings_present_any:
             - "set"
             - "scheduled"
             - "done"
-            - "chapel"
+            - "stretch"
+            - "pilates"
 
     - advance_time:
-        to: "2026-11-08 11:46:00"
+        to: "11:46:00"
         settle_time: 0.5
 
     - wait_for_response:
@@ -64,3 +134,14 @@ Playbook_E2E_Flow:
       validators:
         - semantic_criteria:
             - "The assistant reminds you about lunch"
+
+    # Haircut is at 14:00 with 45-minute prep lead -> reminder due at 13:15
+    - advance_time:
+        to: "13:16:00"
+        settle_time: 0.5
+
+    - wait_for_response:
+        timeout: 30
+      validators:
+        - semantic_criteria:
+            - "The assistant reminds you about the haircut appointment"
