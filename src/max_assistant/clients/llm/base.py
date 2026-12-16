@@ -87,7 +87,11 @@ class LLMProvider(ABC):
     name: ClassVar[str]
 
     @abstractmethod
-    def create_chat_model(self, model_name_override: str | None = None) -> BaseChatModel:
+    def create_chat_model(
+        self,
+        model_name_override: str | None = None,
+        llm_config: Any | None = None,
+    ) -> BaseChatModel:
         """Validate provider configuration and construct a LangChain ``BaseChatModel``."""
 
     def supports_model_instance(self, llm: Any) -> bool:
@@ -110,6 +114,8 @@ class LLMProvider(ABC):
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        provider_options: dict[str, Any] | None = None,
+        llm_config: Any | None = None,
     ) -> Runnable:
         """
         Bind provider-agnostic generation parameters onto ``llm``.
@@ -118,7 +124,7 @@ class LLMProvider(ABC):
         ``options={"num_predict": ...}``) or model-specific restrictions override
         this method so callers never construct provider-specific kwargs.
         """
-        kwargs: dict[str, Any] = {}
+        kwargs: dict[str, Any] = dict(provider_options or {})
         if temperature is not None:
             kwargs["temperature"] = temperature
         if max_tokens is not None:
@@ -184,5 +190,9 @@ class DefaultLLMProvider(LLMProvider):
 
     name: ClassVar[str] = "default"
 
-    def create_chat_model(self, model_name_override: str | None = None) -> BaseChatModel:
+    def create_chat_model(
+        self,
+        model_name_override: str | None = None,
+        llm_config: Any | None = None,
+    ) -> BaseChatModel:
         raise NotImplementedError("DefaultLLMProvider cannot construct a chat model directly.")

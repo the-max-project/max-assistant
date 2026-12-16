@@ -17,6 +17,7 @@ def mock_db_client():
 @pytest.fixture
 def mock_llm():
     llm = MagicMock()
+    llm.bind.return_value = llm
     llm.ainvoke = AsyncMock()
     return llm
 

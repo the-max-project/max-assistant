@@ -1,10 +1,10 @@
 # Max-Assistant Configuration Guide
 
-This document provides comprehensive documentation for configuring the max-assistant service, including environment variables and LLM configuration options.
+This document describes how to configure the `max-assistant` service using environment variables (for secrets and deployment topology) and `llm_config.yaml` (for provider-agnostic defaults, task profiles, and per-model tuning).
 
 ## Environment Variables
 
-The max-assistant service uses environment variables for configuration. These can be set in `.env` files or directly in your system environment.
+Secrets and runtime endpoints are configured via environment variables (in `.env` files or your container runtime). Never place API keys in YAML.
 
 ### Core Service Configuration
 
@@ -12,14 +12,16 @@ The max-assistant service uses environment variables for configuration. These ca
 |----------|---------|-------------|
 | `HOST` | `127.0.0.1` | Host address for the service |
 | `PORT` | `9000` | Port number for the service |
-| `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARNING, ERROR) |
-| `LLM_PROVIDER` | `ollama` | LLM provider to use (`ollama` or `openai`) |
+| `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
+| `LLM_PROVIDER` | `ollama` | Active LLM supplier (`ollama`, `openai`, or any registered provider) |
+| `LLM_MODEL` | `` | Optional provider-agnostic model override (highest env precedence) |
+| `LLM_CONFIG_PATH` | `` | Optional explicit path to `llm_config.yaml` |
 
 ### Ollama Configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OLLAMA_MODEL_NAME` | `llama3` | Name of the Ollama model to use |
+| `OLLAMA_MODEL_NAME` | `` | Optional Ollama model override (falls back to `providers.ollama.default_model` in `llm_config.yaml`, then `llama3`) |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Base URL for the Ollama service |
 
 ### OpenAI Configuration
@@ -27,7 +29,7 @@ The max-assistant service uses environment variables for configuration. These ca
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENAI_BASE_URL` | `` | Base URL for the OpenAI-compatible API |
-| `OPENAI_MODEL` | `` | Name of the OpenAI model to use |
+| `OPENAI_MODEL` | `` | Optional OpenAI model override (falls back to `providers.openai.default_model` in `llm_config.yaml`) |
 | `OPENAI_API_KEY` | `` | API key for the OpenAI service |
 
 ### Database Configuration
@@ -53,87 +55,66 @@ The max-assistant service uses environment variables for configuration. These ca
 | `GOOGLE_CLIENT_ID` | `` | Google OAuth client ID |
 | `GOOGLE_CLIENT_SECRET` | `` | Google OAuth client secret |
 
-## LLM Configuration
+## Unified LLM YAML Configuration (`llm_config.yaml`)
 
-The max-assistant service supports switching between local Ollama-hosted LLMs and cloud OpenAI-compatible LLMs.
+Model capabilities, defaults, and task-level generation profiles live in a single Pydantic-validated file:
 
-### Using Local Ollama LLM (Default)
-
-When `LLM_PROVIDER=ollama`, the service uses:
-- Model specified by `OLLAMA_MODEL_NAME`
-- Service endpoint at `OLLAMA_BASE_URL`
-
-### Using Cloud LLM
-
-To use a cloud LLM, set:
-- `LLM_PROVIDER=openai` 
-- Configure `OPENAI_BASE_URL`, `OPENAI_MODEL`, and `OPENAI_API_KEY`
-
-## YAML Configuration File
-
-Starting from version 1.0, max-assistant supports external YAML configuration files to customize Ollama model parameters.
-
-### Configuration File Location
-
-Create a file named `ollama_config.yaml` in the root directory of the max-assistant service:
 ```
-services/max-assistant/ollama_config.yaml
+services/max-assistant/llm_config.yaml
 ```
 
-### Configuration Format
+Path resolution order:
+1. Explicit path argument (if passed programmatically)
+2. `LLM_CONFIG_PATH` environment variable
+3. `./llm_config.yaml` (current working directory, including `/app/llm_config.yaml` in Docker)
+4. Service root `services/max-assistant/llm_config.yaml`
+
+### Schema Overview
 
 ```yaml
-# Default model name to use when OLLAMA_MODEL_NAME is not set
-default_model: "gemma4:26B"
-
-# Default settings applied to all models without specific configuration
-default:
+defaults:
   temperature: 0.0
+  max_tokens: 4096
   timeout: 120.0
-  keep_alive: "-1"
-  thinking_level: "balanced"
-  # Additional ChatOllama parameters can be specified in the 'options' section  
-  options:
-    num_ctx: 8192
 
-# Model-specific configurations
-models:
-  llama3:
-    temperature: 0.7
-    timeout: 180.0
-    thinking_level: "detailed"
-    options:
-      num_ctx: 16384
-      numa: true
-  mistral:
-    temperature: 0.3
-    thinking_level: "concise"
-    options:
-      num_ctx: 4096
-      top_k: 50
+profiles:
+  cypher_generation:
+    temperature: 0.0
+    max_tokens: 2048
+    timeout: 90.0
+  playbook_synthesis:
+    temperature: 0.2
+    max_tokens: 4096
+
+providers:
+  ollama:
+    default_model: "gemma4:26B"
+    defaults:
+      reasoning: true
+      provider_options:
+        num_ctx: 32768
+        keep_alive: -1
+    models:
+      gemma4:12B:
+        timeout: 180.0
+        reasoning: true
+        provider_options:
+          num_ctx: 16384
+      llama3.1:8b-instruct:
+        reasoning: false
+
+  openai:
+    default_model: "gpt-4o-mini"
+    models:
+      gpt-5:
+        supports_temperature: false
+      o4-mini:
+        supports_temperature: false
 ```
 
-### Behavior
+### Precedence Rules
 
-1. The `OLLAMA_MODEL_NAME` environment variable takes highest priority and overrides any configuration
-2. If no environment variable is set, the `default_model` value is used
-3. Model-specific settings override defaults when a matching model name is found
-4. All parameters in the `options` section are passed directly to the ChatOllama constructor
-5. Any new ChatOllama parameter can be added to options without code changes
-
-## Examples
-
-### Local Ollama Configuration (Default)
-```
-LLM_PROVIDER=ollama
-OLLAMA_MODEL_NAME=llama3:8b-instruct-q4_K_M
-OLLAMA_BASE_URL=http://localhost:11434
-```
-
-### Cloud OpenAI Configuration
-```
-LLM_PROVIDER=openai
-OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_MODEL=gpt-4-turbo
-OPENAI_API_KEY=sk-...your-api-key...
-```
+- **Model name selection:** explicit override argument → `LLM_MODEL` → provider env (`OLLAMA_MODEL_NAME` / `OPENAI_MODEL`) → `providers.<name>.default_model` → provider fallback.
+- **Model parameters:** `providers.<name>.models.<model>` → `providers.<name>.defaults` → global `defaults` (`provider_options` are deep-merged).
+- **Task profiles:** Named entries under `profiles:` (e.g., `cypher_generation`, `playbook_synthesis`) are applied at call sites via `bind_profile(...)` and `get_profile_timeout(...)` and automatically translated by the active `LLMProvider`.
+- **Validation:** Unknown top-level or model keys fail fast with a `ValueError`; SDK-specific knobs belong inside `provider_options`.

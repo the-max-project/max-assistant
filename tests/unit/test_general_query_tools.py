@@ -56,21 +56,39 @@ def test_general_query_tools_works_with_registered_third_provider():
     class ThirdPartyProvider(LLMProvider):
         name: ClassVar[str] = "third_party_test"
 
-        def create_chat_model(self, model_name_override: str | None = None):
+        def create_chat_model(self, model_name_override: str | None = None, llm_config=None):
             mock_llm = MagicMock()
             mock_llm.bind.side_effect = lambda **kw: (bound_calls.append(kw) or MagicMock())
             return mock_llm
 
-        def bind_generation_params(self, llm, *, temperature=None, max_tokens=None):
+        def bind_generation_params(
+            self, llm, *, temperature=None, max_tokens=None, provider_options=None, llm_config=None
+        ):
             return llm.bind(custom_temp=temperature, max_output_tokens=max_tokens)
 
     llm_factory.register_provider(ThirdPartyProvider())
     try:
         llm = llm_factory.create_llm("third_party_test")
-        GeneralQueryTools(db_client=MagicMock(), llm=llm)
+        tools = GeneralQueryTools(db_client=MagicMock(), llm=llm)
         assert bound_calls == [{"custom_temp": 0.0, "max_output_tokens": 2048}]
+        assert tools.query_timeout == 90.0
     finally:
         llm_factory.unregister_provider("third_party_test")
+
+
+def test_general_query_tools_respects_yaml_profile_overrides(tmp_path, monkeypatch):
+    """Ensures cypher_generation profile values in llm_config.yaml drive tool settings."""
+    custom_cfg = tmp_path / "llm_config.yaml"
+    custom_cfg.write_text(
+        "profiles:\n  cypher_generation:\n    temperature: 0.1\n    max_tokens: 3072\n    timeout: 42.0\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLM_CONFIG_PATH", str(custom_cfg))
+
+    ollama_llm = ChatOllama(model="gemma4:26B")
+    tools = GeneralQueryTools(db_client=MagicMock(), llm=ollama_llm)
+    assert tools.bound_llm.kwargs == {"options": {"temperature": 0.1, "num_predict": 3072}}
+    assert tools.query_timeout == 42.0
 
 
 @pytest.mark.asyncio

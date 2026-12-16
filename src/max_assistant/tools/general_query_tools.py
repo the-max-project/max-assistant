@@ -16,8 +16,9 @@ from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import InjectedState
 
 from max_assistant.clients.llm_factory import (
-    bind_generation_params,
+    bind_profile,
     extract_response_text,
+    get_profile_timeout,
     get_response_metadata,
 )
 from max_assistant.clients.neo4j_client import Neo4jClient, Neo4jCircuitBreakerError, Neo4jClientError
@@ -149,11 +150,13 @@ class GeneralQueryTools(BaseToolProvider):
             ("human", "{question}")
         ])
 
-        self.bound_llm = bind_generation_params(
+        self.bound_llm = bind_profile(
             llm,
-            temperature=0.0,
-            max_tokens=2048,
+            "cypher_generation",
+            default_temperature=0.0,
+            default_max_tokens=2048,
         )
+        self.query_timeout = get_profile_timeout("cypher_generation", default=90.0)
         self.cypher_generation_chain = CHAT_CYPHER_PROMPT | self.bound_llm
         logger.debug("GeneralQueryTools initialized.")
 
@@ -224,7 +227,7 @@ class GeneralQueryTools(BaseToolProvider):
                         "question": question,
                         "examples": static_examples,
                     }),
-                    timeout=90.0
+                    timeout=self.query_timeout
                 )
             except asyncio.TimeoutError:
                 logger.error("LLM Cypher generation timed out.")

@@ -1,15 +1,17 @@
-import time
-import httpx
+# Copyright (c) 2025-2026, Robert Begg
+# Licensed under the MIT License. See LICENSE for more details.
+"""Ollama model validation, instantiation, and asynchronous warm-up helpers."""
+
 import asyncio
 import logging
-from typing import Optional, Dict, Any
+import time
+from typing import Any, Dict, Optional
 
+import httpx
 import ollama
-from langchain_ollama import ChatOllama
-from langchain_core.runnables import RunnableConfig
 from langchain_core.output_parsers import StrOutputParser
-
-from max_assistant.config_loader import load_ollama_config, get_ollama_params, get_model_name_from_config
+from langchain_core.runnables import RunnableConfig
+from langchain_ollama import ChatOllama
 
 logger = logging.getLogger(__name__)
 
@@ -45,60 +47,74 @@ def validate_model_capabilities(
     logger.info(f"✅ Model '{model_name}' validated — capabilities: {sorted(capabilities)}")
 
 
+def normalize_keep_alive(value: Any) -> int | float | str | None:
+    """
+    Normalizes Ollama ``keep_alive`` values so unitless numeric strings (e.g. ``"-1"``,
+    ``"0"``, ``"300"``) become numbers instead of failing Go's ``time.ParseDuration``
+    with ``time: missing unit in duration``. Duration strings with units (e.g. ``"5m"``)
+    are preserved unchanged.
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            return int(stripped)
+        except ValueError:
+            try:
+                return float(stripped)
+            except ValueError:
+                return stripped
+    return value
+
+
 def create_ollama_llm_instance(
         model_name: str,
         base_url: str = "http://localhost:11434",
         temperature: float = 0.0,
+        max_tokens: int = 4096,
         timeout: float | int = 120.0,
-        config_options: Optional[Dict[str, Any]] = None
+        reasoning: bool = True,
+        provider_options: Optional[Dict[str, Any]] = None,
 ) -> ChatOllama:
     """
-    Synchronously initializes and returns a ChatOllama instance.
-    Supports configuration from YAML file.
+    Synchronously initializes and returns a ``ChatOllama`` instance using
+    already-resolved configuration from ``llm_config.yaml`` and environment overrides.
     """
-    # Load the configuration
-    config = load_ollama_config()
-    
-    # Get the final model name (from env var or config)
-    final_model_name = get_model_name_from_config(config, model_name)
-    
     logger.info("=" * 50)
     logger.info("🚀 Initializing Ollama instance...")
-    logger.info(f"   Model: {final_model_name}")
+    logger.info(f"   Model: {model_name}")
     logger.info(f"   Base URL: {base_url}")
     logger.info("=" * 50)
 
-    # Get configuration parameters from YAML
-    params = get_ollama_params(final_model_name, config)
-    
-    # Override with parameters passed in function (highest priority)
-    if config_options:
-        params.update(config_options)
-        
-    # Extract top-level parameters that need special handling
-    temp = params.pop('temperature', temperature)
-    reasoning = params.pop('reasoning', True)
-    num_predict = params.pop('num_predict', 4096)  # Allow override from config
-    format_param = params.pop('format', None)  # Allow override from config
-    
-    # Process options - these should be passed directly to ChatOllama constructor
-    options = params.get('options', {})
-    
-    # Build the ChatOllama parameters
-    chat_params = {
-        'model': final_model_name,
-        'temperature': temp,
-        'base_url': base_url,  # Always use the passed base_url from environment
-        'reasoning': reasoning,
-        'num_predict': num_predict,
-        'client_kwargs': {"timeout": timeout},
-        **options  # Spread options directly into chat_params
+    extra_options = dict(provider_options or {})
+
+    if "keep_alive" in extra_options:
+        normalized_keep_alive = normalize_keep_alive(extra_options["keep_alive"])
+        if normalized_keep_alive is None:
+            extra_options.pop("keep_alive")
+        else:
+            extra_options["keep_alive"] = normalized_keep_alive
+
+    # Honor explicit num_predict override in provider_options if present
+    num_predict = extra_options.pop("num_predict", max_tokens)
+    client_kwargs = dict(extra_options.pop("client_kwargs", {}))
+    client_kwargs.setdefault("timeout", timeout)
+
+    chat_params: Dict[str, Any] = {
+        "model": model_name,
+        "temperature": temperature,
+        "base_url": base_url,
+        "reasoning": reasoning,
+        "num_predict": num_predict,
+        "client_kwargs": client_kwargs,
+        **extra_options,
     }
-    
-    # Add format parameter if specified
-    if format_param:
-        chat_params['format'] = format_param
-    
+
     logger.info("   Creating ChatOllama with parameters:")
     for key, value in chat_params.items():
         if isinstance(value, dict):
@@ -107,15 +123,14 @@ def create_ollama_llm_instance(
                 logger.info(f"       {sub_key}: {sub_value}")
         else:
             logger.info(f"     {key}: {value}")
-    
-    llm = ChatOllama(**chat_params)
-    return llm
+
+    return ChatOllama(**chat_params)
 
 
 async def preload_model_async(
         llm: ChatOllama,
         ready_event: Optional[asyncio.Event] = None,
-        keep_alive: str = "-1",
+        keep_alive: int | float | str = -1,
         max_retries: int = 10,
         retry_delay: int = 2
 ):
@@ -124,6 +139,10 @@ async def preload_model_async(
     This is designed to be run as a background task. It will set the
     provided asyncio.Event upon completion or failure.
     """
+    normalized_keep_alive = normalize_keep_alive(keep_alive)
+    if normalized_keep_alive is None:
+        normalized_keep_alive = -1
+
     parser = StrOutputParser()
     chain = llm | parser
 
@@ -136,15 +155,15 @@ async def preload_model_async(
             try:
                 await chain.ainvoke(
                     "Hi",
-                    config=RunnableConfig(configurable={"keep_alive": keep_alive})
+                    config=RunnableConfig(configurable={"keep_alive": normalized_keep_alive})
                 )
 
                 end_time = time.monotonic()
                 duration = float(end_time - start_time)
 
-                logger.info( "********* ✅ Async warm-up complete! *************")
-                logger.info( f" Model '{llm.model}' is ready. Warm-up duration: {duration:.2f} seconds.")
-                logger.info( "**************************************************")
+                logger.info("********* ✅ Async warm-up complete! *************")
+                logger.info(f" Model '{llm.model}' is ready. Warm-up duration: {duration:.2f} seconds.")
+                logger.info("**************************************************")
 
                 return  # Warm-up successful
 

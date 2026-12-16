@@ -17,10 +17,13 @@ from max_assistant.clients.llm.base import (
     LLMResponseMetadata,
     extract_message_text,
 )
+from max_assistant.clients.llm.config_loader import LLMConfig, load_llm_config
 from max_assistant.clients.ollama_preloader import (
     create_ollama_llm_instance,
     preload_model_async,
 )
+
+DEFAULT_OLLAMA_MODEL = "llama3"
 
 
 class OllamaProvider(LLMProvider):
@@ -28,16 +31,28 @@ class OllamaProvider(LLMProvider):
 
     name: ClassVar[str] = "ollama"
 
-    def create_chat_model(self, model_name_override: str | None = None) -> BaseChatModel:
-        model_name = (
-            config.OLLAMA_MODEL_NAME
-            if model_name_override is None
-            else model_name_override
+    def create_chat_model(
+        self,
+        model_name_override: str | None = None,
+        llm_config: LLMConfig | None = None,
+    ) -> BaseChatModel:
+        cfg = llm_config if llm_config is not None else load_llm_config()
+        model_name = cfg.resolve_model_name(
+            self.name,
+            explicit_override=model_name_override,
+            env_model_name=config.LLM_MODEL,
+            provider_env_model_name=config.OLLAMA_MODEL_NAME,
+            fallback=DEFAULT_OLLAMA_MODEL,
         )
+        resolved = cfg.resolve_model_config(self.name, model_name)
         return create_ollama_llm_instance(
-            model_name,
-            config.OLLAMA_BASE_URL,
-            temperature=0,
+            model_name=resolved.model,
+            base_url=config.OLLAMA_BASE_URL,
+            temperature=resolved.temperature if resolved.temperature is not None else 0.0,
+            max_tokens=resolved.max_tokens if resolved.max_tokens is not None else 4096,
+            timeout=resolved.timeout if resolved.timeout is not None else 120.0,
+            reasoning=resolved.reasoning if resolved.reasoning is not None else True,
+            provider_options=resolved.provider_options,
         )
 
     def supports_model_instance(self, llm: Any) -> bool:
@@ -46,8 +61,15 @@ class OllamaProvider(LLMProvider):
     def start_readiness(
         self, llm: BaseChatModel, ready_event: asyncio.Event
     ) -> asyncio.Task | None:
+        keep_alive = getattr(llm, "keep_alive", None)
+        if keep_alive is None:
+            keep_alive = -1
         return asyncio.create_task(
-            preload_model_async(cast(ChatOllama, llm), ready_event=ready_event)
+            preload_model_async(
+                cast(ChatOllama, llm),
+                ready_event=ready_event,
+                keep_alive=keep_alive,
+            )
         )
 
     def bind_generation_params(
@@ -56,8 +78,10 @@ class OllamaProvider(LLMProvider):
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
+        provider_options: dict[str, Any] | None = None,
+        llm_config: LLMConfig | None = None,
     ) -> Runnable:
-        options: dict[str, Any] = {}
+        options: dict[str, Any] = dict(provider_options or {})
         if temperature is not None:
             options["temperature"] = temperature
         if max_tokens is not None:

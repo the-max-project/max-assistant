@@ -16,7 +16,7 @@ import uuid
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from max_assistant.clients.llm_factory import extract_response_text
+from max_assistant.clients.llm_factory import bind_profile, extract_response_text
 from max_assistant.events.bus import (
     LocalEventBus,
     TOPIC_PLAYBOOK_GENERATE,
@@ -44,6 +44,7 @@ class PlaybookService:
     ):
         self.db_client = db_client
         self.llm = llm
+        self.synthesis_llm = bind_profile(llm, "playbook_synthesis")
         self.time_scheduler = time_scheduler
         self.event_bus = event_bus
         self._locks: Dict[Tuple[str, str], asyncio.Lock] = {}
@@ -502,7 +503,7 @@ class PlaybookService:
         user_prompt = json.dumps({"date": target_date, "context": context}, default=str)
 
         try:
-            response = await self.llm.ainvoke([
+            response = await self.synthesis_llm.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt),
             ])

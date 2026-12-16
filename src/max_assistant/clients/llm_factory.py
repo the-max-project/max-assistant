@@ -1,15 +1,17 @@
 # Copyright (c) 2025-2026, Robert Begg
 # Licensed under the MIT License. See LICENSE for more details.
 """
-Provider-agnostic LLM factory, registry, and invocation facade.
+Provider-agnostic LLM factory, registry, profile binding, and invocation facade.
 
 Application code (services, agents, graphs, and tools) should depend ONLY on
 this module and LangChain's ``BaseChatModel``/``Runnable`` abstractions—never on
 concrete provider classes (``ChatOllama``, ``ChatOpenAI``, etc.) or
 provider-specific parameters (``options``, ``num_predict``, ``done_reason``, ...).
 
-To add a third (or Nth) LLM provider, implement :class:`LLMProvider` under
-``max_assistant.clients.llm`` and register it via :func:`register_provider`.
+To add a third (or Nth) LLM provider:
+1. Implement :class:`LLMProvider` under ``max_assistant.clients.llm``.
+2. Register it via :func:`register_provider`.
+3. Optionally add its section under ``providers.<name>`` in ``llm_config.yaml``.
 """
 
 from __future__ import annotations
@@ -28,6 +30,14 @@ from max_assistant.clients.llm.base import (
     LLMProvider,
     LLMResponseMetadata,
     extract_message_text,
+)
+from max_assistant.clients.llm.config_loader import (
+    LLMConfig,
+    ModelSettings,
+    ProfileConfig,
+    ProviderConfig,
+    ResolvedModelConfig,
+    load_llm_config,
 )
 from max_assistant.clients.llm.ollama import OllamaProvider
 from max_assistant.clients.llm.openai import OpenAIProvider
@@ -118,7 +128,12 @@ register_provider(OllamaProvider())
 register_provider(OpenAIProvider())
 
 
-def create_llm(provider: str, model_name_override: str | None = None) -> BaseChatModel:
+def create_llm(
+    provider: str,
+    model_name_override: str | None = None,
+    *,
+    llm_config: LLMConfig | None = None,
+) -> BaseChatModel:
     """Create a chat model using the registered provider named ``provider``."""
     adapter = get_provider(provider)
 
@@ -127,7 +142,10 @@ def create_llm(provider: str, model_name_override: str | None = None) -> BaseCha
         if not model_name_override:
             raise ValueError("model_name_override must not be blank.")
 
-    llm = adapter.create_chat_model(model_name_override=model_name_override)
+    llm = adapter.create_chat_model(
+        model_name_override=model_name_override,
+        llm_config=llm_config,
+    )
     _track_llm_provider(llm, adapter)
     return llm
 
@@ -151,17 +169,73 @@ def bind_generation_params(
     *,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    provider_options: dict[str, Any] | None = None,
+    llm_config: LLMConfig | None = None,
 ) -> Runnable:
     """
-    Bind provider-agnostic generation parameters (``temperature``, ``max_tokens``)
-    onto ``llm`` using its owning provider's native parameter conventions.
+    Bind provider-agnostic generation parameters (``temperature``, ``max_tokens``,
+    and optional ``provider_options``) onto ``llm`` using its owning provider's
+    native parameter conventions.
     """
     adapter = resolve_provider_for_llm(llm)
     return adapter.bind_generation_params(
         llm,
         temperature=temperature,
         max_tokens=max_tokens,
+        provider_options=provider_options,
+        llm_config=llm_config,
     )
+
+
+def bind_profile(
+    llm: BaseChatModel,
+    profile_name: str,
+    *,
+    default_temperature: float | None = None,
+    default_max_tokens: int | None = None,
+    llm_config: LLMConfig | None = None,
+) -> Runnable:
+    """
+    Bind a named task profile from ``llm_config.yaml`` (e.g. ``cypher_generation``,
+    ``playbook_synthesis``) onto ``llm``, falling back to provided defaults when
+    a profile or individual field is not specified in YAML.
+    """
+    cfg = llm_config if llm_config is not None else load_llm_config()
+    profile = cfg.get_profile(profile_name)
+
+    temperature = (
+        profile.temperature
+        if profile is not None and profile.temperature is not None
+        else default_temperature
+    )
+    max_tokens = (
+        profile.max_tokens
+        if profile is not None and profile.max_tokens is not None
+        else default_max_tokens
+    )
+    provider_options = profile.provider_options if profile is not None else None
+
+    return bind_generation_params(
+        llm,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        provider_options=provider_options,
+        llm_config=cfg,
+    )
+
+
+def get_profile_timeout(
+    profile_name: str,
+    *,
+    default: float = 90.0,
+    llm_config: LLMConfig | None = None,
+) -> float:
+    """Return the timeout configured for ``profile_name`` in ``llm_config.yaml``, or ``default``."""
+    cfg = llm_config if llm_config is not None else load_llm_config()
+    profile = cfg.get_profile(profile_name)
+    if profile is not None and profile.timeout is not None:
+        return profile.timeout
+    return default
 
 
 def bind_tools(llm: BaseChatModel, tools: Sequence[Any]) -> Runnable:
@@ -204,20 +278,28 @@ async def invoke_model(
 
 __all__ = [
     "DefaultLLMProvider",
+    "LLMConfig",
     "LLMProvider",
     "LLMResponseMetadata",
+    "ModelSettings",
     "OllamaProvider",
     "OpenAIProvider",
+    "ProfileConfig",
+    "ProviderConfig",
+    "ResolvedModelConfig",
     "bind_generation_params",
+    "bind_profile",
     "bind_tools",
     "config",
     "create_llm",
     "extract_message_text",
     "extract_response_text",
+    "get_profile_timeout",
     "get_provider",
     "get_response_metadata",
     "get_supported_providers",
     "invoke_model",
+    "load_llm_config",
     "register_provider",
     "resolve_provider_for_llm",
     "start_readiness",

@@ -37,12 +37,19 @@ else:
     print(f"[TEST SETUP] Warning: Root env file not found at {local_env}")
 
 from tests.function.validators import build_steps_from_yaml
+from max_assistant.clients.llm_factory import load_llm_config
 from max_assistant.config import OLLAMA_MODEL_NAME, NEO4J_URI, OLLAMA_BASE_URL, LLM_PROVIDER
+
+DEFAULT_OLLAMA_MODEL = load_llm_config().resolve_model_name(
+    "ollama",
+    provider_env_model_name=OLLAMA_MODEL_NAME,
+    fallback="gemma4:e4b",
+)
 
 # Define models to test (override via env var or list here)
 MODELS_TO_TEST = [
     model.strip()
-    for model in os.getenv("TEST_MODELS", OLLAMA_MODEL_NAME).split(",")
+    for model in os.getenv("TEST_MODELS", DEFAULT_OLLAMA_MODEL).split(",")
 ]
 
 SEMANTIC_VALIDATOR_MODEL = os.getenv("SEMANTIC_VALIDATOR_MODEL")
@@ -164,7 +171,7 @@ def cleanup_ollama_models_at_session_end():
             models_to_evict.add(last_active)
 
         # (b) The semantic validator model if configured/used
-        validator_model = SEMANTIC_VALIDATOR_MODEL or OLLAMA_MODEL_NAME
+        validator_model = SEMANTIC_VALIDATOR_MODEL or DEFAULT_OLLAMA_MODEL
         if validator_model:
             models_to_evict.add(validator_model)
 

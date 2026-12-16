@@ -67,14 +67,16 @@ SHUTDOWN_TIMEOUT = _parse_float_env("SHUTDOWN_TIMEOUT", 5.0)
 QUEUE_GET_TIMEOUT = _parse_float_env("QUEUE_GET_TIMEOUT", 1.0)
 MESSAGE_PRUNING_LIMIT = _parse_int_env("MESSAGE_PRUNING_LIMIT", 10)
 
-# --- Core Service Topologies (Ollama, Neo4j, STT) ---
+# --- Core Service Topologies (LLM, Neo4j, STT) ---
 
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
+LLM_MODEL = os.getenv("LLM_MODEL", "")
+LLM_CONFIG_PATH = os.getenv("LLM_CONFIG_PATH", "")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 
-OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "llama3")
+OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "")
 OLLAMA_BASE_URL = _get_required_env("OLLAMA_BASE_URL", "http://localhost:11434")
 
 NEO4J_URI = _get_required_env("NEO4J_URI", "bolt://localhost:7687")
