@@ -152,7 +152,7 @@ async def test_get_or_create_uses_existing_or_generates(playbook_service):
     playbook_service.generate_daily_playbook.assert_not_awaited()
     assert await playbook_service.get_or_create_playbook("u1", now) is existing
     playbook_service.get_playbook.assert_awaited_with(user_id="u1", target_date="2026-11-17")
-    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="u1", current_dt=now)
+    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="u1", current_dt=now, force=False)
 
 
 @pytest.mark.asyncio
@@ -293,9 +293,13 @@ async def test_event_routes_single_user_and_all_users(playbook_service, mock_eve
     playbook_service.generate_daily_playbook = AsyncMock()
     playbook_service.generate_for_all_users = AsyncMock()
     await playbook_service.on_playbook_generate("playbook.generate", {"date": now.isoformat(), "user_id": 42})
-    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="42", current_dt=now)
+    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="42", current_dt=now, force=False)
     await playbook_service.on_playbook_generate("playbook.generate", {"date": now.isoformat()})
-    playbook_service.generate_for_all_users.assert_awaited_once_with(current_dt=now)
+    playbook_service.generate_for_all_users.assert_awaited_once_with(current_dt=now, force=False)
+    await playbook_service.on_playbook_generate(
+        "playbook.generate", {"date": now.isoformat(), "user_id": 42, "force": True}
+    )
+    playbook_service.generate_daily_playbook.assert_awaited_with(user_id="42", current_dt=now, force=True)
 
 
 @pytest.mark.asyncio
