@@ -175,12 +175,23 @@ class PlaybookService:
         return playbook, remaining
 
     @staticmethod
+    def _normalize_event_time(time_str: Optional[str]) -> str:
+        """Canonicalizes event times (e.g. '14:00:00', '14:00', '2:00 PM') to 'HH:MM'."""
+        raw = str(time_str or "").strip()
+        if not raw:
+            return ""
+        parsed = PlaybookService.resolve_event_datetime(datetime(2000, 1, 1).date(), raw)
+        if parsed is not None:
+            return parsed.strftime("%H:%M")
+        return raw.lower()
+
+    @staticmethod
     def _item_sync_key(item: PlaybookItem) -> Tuple[str, str, str]:
         """Normalizes a PlaybookItem into a stable key for non-destructive midday reconciliation."""
         return (
             str(item.category),
             str(item.title).strip().lower(),
-            str(item.event_time or "").strip(),
+            PlaybookService._normalize_event_time(item.event_time),
         )
 
     async def sync_daily_playbook(
@@ -493,7 +504,9 @@ class PlaybookService:
             f"{care_cfg.meal_lead_minutes}.\n"
             "4. Social activities (like Bingo, crafts, music) are OPTIONAL_ACTIVITY unless marked mandatory; "
             "do not include activities rated 'dislike'.\n"
-            "5. Keep summaries warm, clear, and under 2 short sentences suitable for someone with mild-to-moderate dementia.\n"
+            "5. Keep summaries warm, clear, and under 2 short sentences suitable for someone with mild-to-moderate dementia. "
+            "The `morning_summary` MUST explicitly mention any REQUIRED appointments scheduled for today (with their time) "
+            "before mentioning routine meals or optional activities.\n"
             f"6. Care Admin notes: {care_cfg.categorization_notes or 'None'}\n"
             "Return ONLY valid JSON matching:\n"
             '{"morning_summary": "...", "items": [{"category": "...", "title": "...", "summary": "...", '

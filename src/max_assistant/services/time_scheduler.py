@@ -98,8 +98,11 @@ class PersistentTimeScheduler:
                 target = target + timedelta(days=1)
 
             sleep_seconds = max(1.0, (target - datetime.now()).total_seconds())
+            self._cron_wake_event.clear()
             try:
-                await asyncio.sleep(sleep_seconds)
+                await asyncio.wait_for(self._cron_wake_event.wait(), timeout=sleep_seconds)
+            except asyncio.TimeoutError:
+                pass
             except asyncio.CancelledError:
                 break
 

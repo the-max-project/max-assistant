@@ -43,7 +43,11 @@ async def test_execute_playbook_yaml_workflow(playbook_scenario_data, model_name
     request.node.results = results
 
     frozen_time = playbook_scenario_data.get("freeze_time")
-    time_ctx = freeze_time(frozen_time, tick=True, ignore=["logging"]) if frozen_time else nullcontext()
+    time_ctx = (
+        freeze_time(frozen_time, tick=True, ignore=["logging"], real_asyncio=True)
+        if frozen_time
+        else nullcontext()
+    )
 
     with time_ctx as frozen_clock:
         await execute_scenario_workflow(

@@ -266,15 +266,42 @@ class TestPersistentTimeScheduler:
 
     @pytest.mark.asyncio
     async def test_wake_sets_event(self, time_scheduler):
-        """Verifies that wake correctly sets the event."""
-        # Initially event should not be set
+        """Verifies that wake correctly sets both wake events."""
         assert time_scheduler._wake_event.is_set() is False
-        
-        # Call wake
+        assert time_scheduler._cron_wake_event.is_set() is False
+
         time_scheduler.wake()
-        
-        # Event should now be set
+
         assert time_scheduler._wake_event.is_set() is True
+        assert time_scheduler._cron_wake_event.is_set() is True
+
+    @pytest.mark.asyncio
+    async def test_daily_playbook_cron_wakes_on_advance_time_with_real_asyncio(
+        self, time_scheduler, mock_event_bus
+    ):
+        """Verifies wake() interrupts the daily cron sleep under freezegun(real_asyncio=True)."""
+        from freezegun import freeze_time
+
+        with freeze_time("2026-11-08 05:00:00", tick=True, real_asyncio=True) as frozen_clock:
+            time_scheduler._running = True
+            cron_task = asyncio.create_task(time_scheduler._daily_playbook_cron_loop())
+            try:
+                await asyncio.sleep(0.05)
+                mock_event_bus.publish.assert_not_called()
+
+                frozen_clock.move_to("2026-11-08 05:35:00")
+                time_scheduler.wake()
+                await asyncio.sleep(0.05)
+
+                mock_event_bus.publish.assert_awaited_once_with(
+                    "playbook.generate",
+                    {"date": "2026-11-08", "trigger": "daily_cron"},
+                )
+            finally:
+                time_scheduler._running = False
+                time_scheduler.wake()
+                cron_task.cancel()
+                await cron_task
 
     # Removed complex datetime mocking test due to complexity - the core functionality is tested elsewhere
     # This test was causing issues with datetime comparison mocking
