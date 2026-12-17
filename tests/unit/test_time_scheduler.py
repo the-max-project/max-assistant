@@ -276,20 +276,20 @@ class TestPersistentTimeScheduler:
         assert time_scheduler._cron_wake_event.is_set() is True
 
     @pytest.mark.asyncio
-    async def test_daily_playbook_cron_wakes_on_advance_time_with_real_asyncio(
+    async def test_daily_playbook_cron_wakes_on_advance_time_with_app_clock(
         self, time_scheduler, mock_event_bus
     ):
-        """Verifies wake() interrupts the daily cron sleep under freezegun(real_asyncio=True)."""
-        from freezegun import freeze_time
+        """Verifies wake() interrupts the daily cron sleep when AppClock advances."""
+        from max_assistant.utils.clock import app_clock
 
-        with freeze_time("2026-11-08 05:00:00", tick=True, real_asyncio=True) as frozen_clock:
+        with app_clock.override("2026-11-08 05:00:00", scale=1.0) as sim_clock:
             time_scheduler._running = True
             cron_task = asyncio.create_task(time_scheduler._daily_playbook_cron_loop())
             try:
                 await asyncio.sleep(0.05)
                 mock_event_bus.publish.assert_not_called()
 
-                frozen_clock.move_to("2026-11-08 05:35:00")
+                sim_clock.advance(to="2026-11-08 05:35:00")
                 time_scheduler.wake()
                 await asyncio.sleep(0.05)
 

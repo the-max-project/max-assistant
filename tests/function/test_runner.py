@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 import inspect
 import json
 import time
@@ -16,7 +16,6 @@ from max_assistant.agent.agent import Agent
 from max_assistant.config import OLLAMA_BASE_URL, LLM_PROVIDER
 from max_assistant.tools import PersonTools
 from max_assistant.utils.checkpoints import async_dump_thread_transcript
-from tests.function.time_utils import resolve_date_expr
 from tests.function.types import ScenarioResult, StepResult
 from tests.function.conftest import SEMANTIC_VALIDATOR_MODEL
 
@@ -225,26 +224,22 @@ async def execute_scenario_workflow(
 
                 time_cfg = step["advance_time"]
                 if "to" in time_cfg:
-                    current_frozen_date = (
-                        frozen_time().date()
-                        if callable(frozen_time)
-                        else datetime.now().date()
-                    )
-                    target_time = resolve_date_expr(
-                        str(time_cfg["to"]),
-                        epoch=data_epoch,
-                        base_date=current_frozen_date,
-                    )
-                    frozen_time.move_to(target_time)
-                    step_label = f"[ADVANCE TIME -> {target_time}]"
+                    new_dt = frozen_time.advance(to=str(time_cfg["to"]), epoch=data_epoch)
+                    step_label = f"[ADVANCE TIME -> {new_dt.isoformat(sep=' ', timespec='seconds')}]"
                 else:
                     delta = timedelta(
+                        days=time_cfg.get("days", 0),
                         hours=time_cfg.get("hours", 0),
                         minutes=time_cfg.get("minutes", 0),
                         seconds=time_cfg.get("seconds", 0),
                     )
-                    frozen_time.tick(delta=delta)
-                    step_label = f"[ADVANCE TIME +{delta}]"
+                    new_dt = frozen_time.advance(
+                        days=time_cfg.get("days", 0),
+                        hours=time_cfg.get("hours", 0),
+                        minutes=time_cfg.get("minutes", 0),
+                        seconds=time_cfg.get("seconds", 0),
+                    )
+                    step_label = f"[ADVANCE TIME +{delta} -> {new_dt.isoformat(sep=' ', timespec='seconds')}]"
 
                 # Interrupt PersistentTimeScheduler's sleep so newly due reminders evaluate immediately
                 if app_services.time_scheduler:

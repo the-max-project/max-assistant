@@ -20,5 +20,4 @@ uvicorn==0.54.0
 websockets==16.1.1
 wyoming==1.10.2
 openai
-freezegun
 pytest

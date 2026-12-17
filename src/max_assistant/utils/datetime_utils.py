@@ -4,11 +4,12 @@
     Collection of utility functions for working with datetimes to ensure consistent formatting.
 
 """
-from datetime import datetime
+from max_assistant.utils.clock import app_clock
 
 def current_datetime() -> dict:
-    dt_str = datetime.now().strftime("%Y-%m-%dT%H:%M")
-    day = datetime.now().isoweekday()
-    month = datetime.now().strftime("%B")
-    year = datetime.now().year
+    now = app_clock.now()
+    dt_str = now.strftime("%Y-%m-%dT%H:%M")
+    day = now.isoweekday()
+    month = now.strftime("%B")
+    year = now.year
     return {'ISODateTime': dt_str, 'Day': day, 'Month': month, 'Year': year}

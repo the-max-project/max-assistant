@@ -13,6 +13,7 @@ from langgraph.prebuilt import InjectedState
 
 from max_assistant.services.playbook_service import PlaybookService
 from max_assistant.tools.base_provider import BaseToolProvider
+from max_assistant.utils.clock import app_clock
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class PlaybookTools(BaseToolProvider):
         that have already passed, and returns the current summary and remaining schedule.
         """
         user_id = self._get_verified_user_id(user_info)
-        current_dt = datetime.now()
+        current_dt = app_clock.now()
 
         playbook, items = await self.playbook_service.get_remaining_items(user_id, current_dt)
 
@@ -77,7 +78,7 @@ class PlaybookTools(BaseToolProvider):
         user_id = self._get_verified_user_id(user_info)
         clean_item_id = str(item_id).strip()
         new_status = "ACCEPTED" if accepted else "DECLINED"
-        now = datetime.now()
+        now = app_clock.now()
 
         # language=Cypher
         query = """

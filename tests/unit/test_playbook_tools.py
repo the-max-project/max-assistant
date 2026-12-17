@@ -8,6 +8,7 @@ import pytest
 from langchain_core.tools import ToolException
 
 from max_assistant.tools.playbook_tools import PlaybookTools
+from max_assistant.utils.clock import app_clock
 
 
 NOW = datetime(2026, 11, 17, 10, 0)
@@ -36,8 +37,7 @@ def tools(mock_db: MagicMock, mock_service: MagicMock) -> PlaybookTools:
 
 @pytest.fixture(autouse=True)
 def fixed_clock():
-    with patch("max_assistant.tools.playbook_tools.datetime", wraps=datetime) as clock:
-        clock.now.return_value = NOW
+    with app_clock.override(NOW):
         yield
 
 

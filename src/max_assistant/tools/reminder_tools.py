@@ -14,6 +14,7 @@ from langgraph.prebuilt import InjectedState
 
 from max_assistant.tools.registry import BaseToolProvider
 from max_assistant.clients.neo4j_client import Neo4jClientError, Neo4jCircuitBreakerError
+from max_assistant.utils.clock import app_clock
 from max_assistant.utils.decorators import requires_db
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ class ReminderTools(BaseToolProvider):
         )
 
         user_id = self._get_verified_user_id(user_info)
-        now = datetime.now()
+        now = app_clock.now()
 
         # Resolve due datetime from either elapsed minutes or absolute time string
         if delay_minutes is not None:

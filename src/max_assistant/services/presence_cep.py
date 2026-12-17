@@ -7,14 +7,13 @@ Loads sequential trigger rules from a configuration file (YAML/JSON) anchored to
 Supports both 4-part (home/{room}/sensor/{type}) and 5-part (home/{room}/sensor/{type}/{name}) topics.
 """
 import asyncio
-from datetime import datetime
 import json
 import logging
 import threading
-import time
 from typing import Any, Dict, List, Optional
 import aiomqtt
 
+from max_assistant.utils.clock import app_clock
 from max_assistant.utils.path_utils import resolve_project_path
 
 try:
@@ -52,7 +51,7 @@ class PresenceCEPWorker:
 
         # Sleep state tracking
         self._sleep_state: str = "awake"
-        self._last_sleep_activity: float = time.time()
+        self._last_sleep_activity: float = app_clock.timestamp()
         self._last_active_user_id: str = "default_user"
 
         self._thread: Optional[threading.Thread] = None
@@ -202,7 +201,7 @@ class PresenceCEPWorker:
                 await asyncio.wait_for(stop_event.wait(), timeout=60.0)
                 break
             except asyncio.TimeoutError:
-                await self._evaluate_sleep_onset(client, time.time())
+                await self._evaluate_sleep_onset(client, app_clock.timestamp())
 
     async def _evaluate_sleep_onset(self, client: aiomqtt.Client, now: float):
         """Transitions sleep state to 'asleep' if resident is occupied in room with sustained night inactivity."""
@@ -214,7 +213,7 @@ class PresenceCEPWorker:
         if room_state == "vacated":
             return
 
-        current_hour = datetime.now().hour
+        current_hour = app_clock.now().hour
         if self.sleep_start_hour > self.sleep_end_hour:
             is_night_window = current_hour >= self.sleep_start_hour or current_hour < self.sleep_end_hour
         else:
@@ -252,7 +251,7 @@ class PresenceCEPWorker:
             logger.debug(f"Ignoring unparseable sensor message on topic '{message.topic}': {e}")
             return
 
-        now = time.time()
+        now = app_clock.timestamp()
         user_id = payload.get("user_id", "default_user")
         self._last_active_user_id = user_id
 

@@ -44,6 +44,13 @@ def _parse_float_env(key: str, default: float) -> float:
         logging.warning(f"Invalid float configuration for '{key}'='{val}'. Defaulting to {default}.")
         return default
 
+
+def _parse_bool_env(key: str, default: bool = False) -> bool:
+    val = os.getenv(key)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
 # --- Server Configuration ---
 
 HOST = os.getenv("HOST", "127.0.0.1")
@@ -90,3 +97,9 @@ STT_WEBSOCKET_URL = os.getenv("STT_WEBSOCKET_URL", "ws://stt/ws")
 GOOGLE_SENDER_EMAIL = os.getenv("GOOGLE_SENDER_EMAIL", "")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
+
+# --- Demo / Manual Testing Controls (disabled by default) ---
+
+ENABLE_DEMO_CONTROLS = _parse_bool_env("ENABLE_DEMO_CONTROLS", False)
+DEMO_START_TIME = os.getenv("DEMO_START_TIME", "").strip()
+DEMO_CLOCK_SCALE = _parse_float_env("DEMO_CLOCK_SCALE", 1.0)

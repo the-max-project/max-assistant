@@ -28,6 +28,7 @@ from max_assistant.models.playbook_models import (
     DailyPlaybook,
     PlaybookItem,
 )
+from max_assistant.utils.clock import app_clock
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class PlaybookService:
     async def on_playbook_generate(self, _topic: str, data: dict) -> None:
         """EventBus handler for `playbook.generate`."""
         target_date_str = data.get("date")
-        current_dt = datetime.fromisoformat(str(target_date_str)).replace(tzinfo=None) if target_date_str else datetime.now()
+        current_dt = datetime.fromisoformat(str(target_date_str)).replace(tzinfo=None) if target_date_str else app_clock.now()
         user_id = data.get("user_id")
         force = bool(data.get("force", False))
 
@@ -79,7 +80,7 @@ class PlaybookService:
         if not user_id:
             return
         target_date_str = data.get("date")
-        now = datetime.now()
+        now = app_clock.now()
         if target_date_str and str(target_date_str)[:10] != now.date().isoformat():
             return  # Only sync today's active Playbook
         await self.sync_daily_playbook(user_id=str(user_id), current_dt=now)
@@ -90,7 +91,7 @@ class PlaybookService:
             force: bool = False,
     ) -> List[DailyPlaybook]:
         """Generates daily playbooks for all :User nodes in Neo4j."""
-        current_dt = current_dt or datetime.now()
+        current_dt = current_dt or app_clock.now()
         res = await self.db_client.execute_query("MATCH (u:User) RETURN u.id AS id", {})
         playbooks: List[DailyPlaybook] = []
 
@@ -109,7 +110,7 @@ class PlaybookService:
             current_dt: Optional[datetime] = None,
     ) -> Optional[DailyPlaybook]:
         """Fetches today's existing Playbook from Neo4j, or synthesizes one if missing."""
-        current_dt = current_dt or datetime.now()
+        current_dt = current_dt or app_clock.now()
         date_str = current_dt.date().isoformat()
         existing = await self.get_playbook(user_id=user_id, target_date=date_str)
         if existing is not None:
@@ -152,7 +153,7 @@ class PlaybookService:
         Non-destructively loads today's Playbook (creating it once if absent) and filters
         items in Python to return only active upcoming events without wiping user decisions.
         """
-        current_dt = current_dt or datetime.now()
+        current_dt = current_dt or app_clock.now()
         playbook = await self.get_or_create_playbook(user_id=user_id, current_dt=current_dt)
         if playbook is None:
             return None, []
@@ -205,7 +206,7 @@ class PlaybookService:
         - Adds newly scheduled items and registers reminders for new mandatory items.
         - Expires SCHEDULED/QUEUED items whose underlying calendar event was removed, cancelling their tasks.
         """
-        current_dt = current_dt or datetime.now()
+        current_dt = current_dt or app_clock.now()
         date_str = current_dt.date().isoformat()
         async with self._get_lock(user_id, date_str):
             return await self._sync_daily_playbook_unlocked(user_id=user_id, current_dt=current_dt)
@@ -343,7 +344,7 @@ class PlaybookService:
             force: bool = False,
     ) -> Optional[DailyPlaybook]:
         """Builds a structured DailyPlaybook trimmed to the current time, persists it, and schedules reminders."""
-        current_dt = current_dt or datetime.now()
+        current_dt = current_dt or app_clock.now()
         date_str = current_dt.date().isoformat()
         async with self._get_lock(user_id, date_str):
             return await self._generate_daily_playbook_unlocked(
