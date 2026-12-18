@@ -133,8 +133,8 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_stop_sets_running_false_and_cancels_task(self, time_scheduler):
         """Verifies that stop correctly stops the scheduler."""
-        # Mock a task
-        mock_task = AsyncMock()
+        # Mock a task - use MagicMock to avoid unawaited coroutine warnings
+        mock_task = MagicMock()
         time_scheduler._loop_task = mock_task
         
         await time_scheduler.stop()
@@ -158,8 +158,8 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_stop_handles_cron_task(self, time_scheduler):
         """Verifies that stop correctly handles cron task."""
-        # Mock a cron task
-        mock_cron_task = AsyncMock()
+        # Mock a cron task - use MagicMock to avoid unawaited coroutine warnings
+        mock_cron_task = MagicMock()
         time_scheduler._cron_task = mock_cron_task
         
         await time_scheduler.stop()
@@ -256,6 +256,9 @@ class TestPersistentTimeScheduler:
     @pytest.mark.asyncio
     async def test_set_task_status_executes_query(self, time_scheduler, mock_db_client):
         """Verifies that set_task_status executes the correct query."""
+        # Mock the execute_query to return a proper response
+        mock_db_client.execute_query.return_value = {"data": []}
+        
         await time_scheduler._set_task_status("task123", "COMPLETED")
         
         # Verify query was executed
@@ -263,15 +266,42 @@ class TestPersistentTimeScheduler:
 
     @pytest.mark.asyncio
     async def test_wake_sets_event(self, time_scheduler):
-        """Verifies that wake correctly sets the event."""
-        # Initially event should not be set
+        """Verifies that wake correctly sets both wake events."""
         assert time_scheduler._wake_event.is_set() is False
-        
-        # Call wake
+        assert time_scheduler._cron_wake_event.is_set() is False
+
         time_scheduler.wake()
-        
-        # Event should now be set
+
         assert time_scheduler._wake_event.is_set() is True
+        assert time_scheduler._cron_wake_event.is_set() is True
+
+    @pytest.mark.asyncio
+    async def test_daily_playbook_cron_wakes_on_advance_time_with_app_clock(
+        self, time_scheduler, mock_event_bus
+    ):
+        """Verifies wake() interrupts the daily cron sleep when AppClock advances."""
+        from max_assistant.utils.clock import app_clock
+
+        with app_clock.override("2026-11-08 05:00:00", scale=1.0) as sim_clock:
+            time_scheduler._running = True
+            cron_task = asyncio.create_task(time_scheduler._daily_playbook_cron_loop())
+            try:
+                await asyncio.sleep(0.05)
+                mock_event_bus.publish.assert_not_called()
+
+                sim_clock.advance(to="2026-11-08 05:35:00")
+                time_scheduler.wake()
+                await asyncio.sleep(0.05)
+
+                mock_event_bus.publish.assert_awaited_once_with(
+                    "playbook.generate",
+                    {"date": "2026-11-08", "trigger": "daily_cron"},
+                )
+            finally:
+                time_scheduler._running = False
+                time_scheduler.wake()
+                cron_task.cancel()
+                await cron_task
 
     # Removed complex datetime mocking test due to complexity - the core functionality is tested elsewhere
     # This test was causing issues with datetime comparison mocking

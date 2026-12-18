@@ -5,10 +5,10 @@ from max_assistant.app_services import AppServices
 
 
 @pytest.mark.asyncio
-async def test_initialize_clients_returns_db_llm_and_preload_task():
+@pytest.mark.parametrize("model_name", [None, "custom-model"])
+async def test_initialize_clients_returns_db_llm_and_preload_task(model_name):
     """
-    Verifies that _initialize_clients concurrently spins up the Neo4j client
-    and safely hands back the active LLM instance and its strong preload task reference.
+    Verifies that _initialize_clients returns the database, LLM and readiness task.
     """
     fake_db = MagicMock()
     fake_llm = MagicMock()
@@ -17,10 +17,15 @@ async def test_initialize_clients_returns_db_llm_and_preload_task():
     # Use a real asyncio.Event since the underlying code interacts with it directly
     ready_event = asyncio.Event()
 
-    with patch("max_assistant.app_services.Neo4jClient.create", new=AsyncMock(return_value=fake_db)), \
-            patch("max_assistant.app_services.create_llm_instance", return_value=fake_llm), \
-            patch("max_assistant.app_services.AppServices._wrap_preload_task", new=AsyncMock(return_value=fake_task)):
-        db_client, llm, preload_task = await AppServices._initialize_clients(ready_event)
+    with patch("max_assistant.app_services.Neo4jClient.create", new=AsyncMock(return_value=fake_db)) as create_db, \
+            patch("max_assistant.app_services.LLM_PROVIDER", "test-provider"), \
+            patch("max_assistant.app_services.create_llm", return_value=fake_llm) as create_llm, \
+            patch("max_assistant.app_services.start_readiness", return_value=fake_task) as start_readiness:
+        db_client, llm, preload_task = await AppServices._initialize_clients(ready_event, model_name)
+
+    create_db.assert_awaited_once()
+    create_llm.assert_called_once_with("test-provider", model_name)
+    start_readiness.assert_called_once_with(fake_llm, "test-provider", ready_event)
 
     assert db_client is fake_db
     assert llm is fake_llm

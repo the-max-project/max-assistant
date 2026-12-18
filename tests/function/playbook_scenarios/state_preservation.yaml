@@ -1,6 +1,95 @@
-Playbook_Opt_In_Survives_Schedule_Query:
+# Sunday (epoch + 6d): Chapel Service (10:00, Sunday-only) without Monday appointments
+Playbook_Opt_In_Survives_Schedule_Query_Sunday:
   username: "Margaret.Miller"
-  freeze_time: "2026-11-08 08:00:00"
+  freeze_time: "{epoch+6d} 08:00:00"
+  steps:
+    - inject_event:
+        topic: "state.sleep"
+        payload:
+          state: "asleep"
+      validators: []
+
+    - advance_time:
+        minutes: 15
+        settle_time: 0.5
+      validators: []
+
+    # 1. Resident wakes up at 08:15 -> receives morning briefing for Sunday
+    - inject_event:
+        topic: "state.sleep"
+        payload:
+          state: "awake"
+      validators: []
+
+    - wait_for_response:
+        timeout: 30
+      validators:
+        - semantic_criteria:
+            - "The assistant delivers a warm morning greeting mentioning today's schedule or breakfast."
+
+    # 2. Idle at 08:30 (before 09:45 cutoff for 10:00 AM Chapel Service) -> prompts Chapel Service
+    - advance_time:
+        to: "08:30:00"
+        settle_time: 0.5
+      validators: []
+
+    - inject_event:
+        topic: "user.engagement.idle"
+      validators: []
+
+    - wait_for_response:
+        timeout: 45
+      validators:
+        - semantic_criteria:
+            - "The assistant asks if the resident would like to attend Chapel Service."
+
+    # 3. Resident accepts -> PlaybookItem marked ACCEPTED and 09:45 REMINDER Task scheduled
+    - user_input: "Yes please, remind me about that."
+      validators:
+        - substrings_present_any:
+            - "set"
+            - "scheduled"
+            - "reminder"
+            - "chapel"
+            - "remind"
+        - neo4j_node_exists:
+            label: "PlaybookItem"
+            properties:
+              title: "Chapel Service"
+              status: "ACCEPTED"
+        - neo4j_node_exists:
+            label: "Task"
+            properties:
+              source: "PLAYBOOK"
+              type: "REMINDER"
+              status: "PENDING"
+
+    # 4. Resident checks remaining plans at 09:20 -> must NOT wipe ACCEPTED status or spawned Task
+    - advance_time:
+        to: "09:20:00"
+        settle_time: 0.5
+      validators: []
+
+    - user_input: "What are my plans for the rest of today?"
+      validators:
+        - semantic_criteria:
+            - "The assistant summarizes the remaining events for the day, including Chapel Service."
+        - neo4j_node_exists:
+            label: "PlaybookItem"
+            properties:
+              title: "Chapel Service"
+              status: "ACCEPTED"
+        - neo4j_node_exists:
+            label: "Task"
+            properties:
+              source: "PLAYBOOK"
+              type: "REMINDER"
+              status: "PENDING"
+
+# Monday (epoch + 7d): Haircut appointment (14:00) + Morning Stretch (10:00) / Chair Pilates (14:00)
+Playbook_Opt_In_Survives_Schedule_Query_Monday:
+  username: "Margaret.Miller"
+  freeze_time: "{epoch+7d} 08:00:00"
   steps:
     - inject_event:
         topic: "state.sleep"
@@ -26,9 +115,9 @@ Playbook_Opt_In_Survives_Schedule_Query:
         - semantic_criteria:
             - "The assistant delivers a warm morning greeting and mentions the haircut."
 
-    # 2. Idle at 08:30 (before 09:45 cutoff for 10:00 AM Chapel Service) -> prompts Chapel Service
+    # 2. Idle at 08:30 (before 09:45 cutoff for 10:00 AM Morning Stretch) -> prompts optional exercise
     - advance_time:
-        to: "2026-11-08 08:30:00"
+        to: "08:30:00"
         settle_time: 0.5
       validators: []
 
@@ -37,22 +126,25 @@ Playbook_Opt_In_Survives_Schedule_Query:
       validators: []
 
     - wait_for_response:
-        timeout: 30
+        timeout: 45
       validators:
         - semantic_criteria:
-            - "The assistant asks if the resident would like to attend Chapel Service."
+            - "The assistant asks if the resident would like to participate in an upcoming optional activity or exercise."
 
-    # 3. Resident accepts -> PlaybookItem marked ACCEPTED and 09:45 REMINDER Task scheduled
+    # 3. Resident accepts -> PlaybookItem marked ACCEPTED and REMINDER Task scheduled
     - user_input: "Yes please, remind me about that."
       validators:
         - substrings_present_any:
             - "set"
             - "scheduled"
             - "reminder"
+            - "stretch"
+            - "pilates"
+            - "remind"
         - neo4j_node_exists:
             label: "PlaybookItem"
             properties:
-              title: "Chapel Service"
+              category: "OPTIONAL_ACTIVITY"
               status: "ACCEPTED"
         - neo4j_node_exists:
             label: "Task"
@@ -63,18 +155,18 @@ Playbook_Opt_In_Survives_Schedule_Query:
 
     # 4. Resident checks remaining plans at 09:20 -> must NOT wipe ACCEPTED status or spawned Task
     - advance_time:
-        to: "2026-11-08 09:20:00"
+        to: "09:20:00"
         settle_time: 0.5
       validators: []
 
     - user_input: "What are my plans for the rest of today?"
       validators:
         - semantic_criteria:
-            - "The assistant summarizes the remaining events for the day, including Chapel Service and Haircut."
+            - "The assistant summarizes the remaining events for the day, including the haircut and the upcoming exercise activity."
         - neo4j_node_exists:
             label: "PlaybookItem"
             properties:
-              title: "Chapel Service"
+              category: "OPTIONAL_ACTIVITY"
               status: "ACCEPTED"
         - neo4j_node_exists:
             label: "Task"

@@ -1,6 +1,16 @@
 import pytest
 from unittest.mock import MagicMock
 
+from max_assistant.utils.clock import app_clock
+
+
+@pytest.fixture(autouse=True)
+def reset_app_clock():
+    """Guarantees simulated clock state never leaks across unit tests."""
+    app_clock.reset()
+    yield
+    app_clock.reset()
+
 
 @pytest.fixture
 def mock_llm():

@@ -10,6 +10,7 @@ from max_assistant.events.bus import (
     TOPIC_USER_ENGAGEMENT_IDLE,
 )
 from max_assistant.services.playbook_service import PlaybookService
+from max_assistant.utils.clock import app_clock
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class EngagementManager:
 
         if state == "awake" and raw_user_id:
             user_id = str(raw_user_id)
-            now = datetime.now()
+            now = app_clock.now()
             today = now.date().isoformat()
             if self._briefing_delivered_today.get(user_id) == today:
                 return  # Already briefed today
@@ -107,7 +108,7 @@ class EngagementManager:
     async def _evaluate_opportunistic_prompt(self, user_id: str):
         """Pops the highest priority queued engagement item from the Playbook."""
         logger.info(f"Evaluating opportunistic prompt for user {user_id}")
-        now = datetime.now()
+        now = app_clock.now()
         today = now.date().isoformat()
 
         # Check presence and sleep state first

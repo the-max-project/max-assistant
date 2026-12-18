@@ -7,14 +7,13 @@ Loads sequential trigger rules from a configuration file (YAML/JSON) anchored to
 Supports both 4-part (home/{room}/sensor/{type}) and 5-part (home/{room}/sensor/{type}/{name}) topics.
 """
 import asyncio
-from datetime import datetime
 import json
 import logging
 import threading
-import time
 from typing import Any, Dict, List, Optional
 import aiomqtt
 
+from max_assistant.utils.clock import app_clock
 from max_assistant.utils.path_utils import resolve_project_path
 
 try:
@@ -52,7 +51,7 @@ class PresenceCEPWorker:
 
         # Sleep state tracking
         self._sleep_state: str = "awake"
-        self._last_sleep_activity: float = time.time()
+        self._last_sleep_activity: float = app_clock.timestamp()
         self._last_active_user_id: str = "default_user"
 
         self._thread: Optional[threading.Thread] = None
@@ -202,7 +201,7 @@ class PresenceCEPWorker:
                 await asyncio.wait_for(stop_event.wait(), timeout=60.0)
                 break
             except asyncio.TimeoutError:
-                await self._evaluate_sleep_onset(client, time.time())
+                await self._evaluate_sleep_onset(client, app_clock.timestamp())
 
     async def _evaluate_sleep_onset(self, client: aiomqtt.Client, now: float):
         """Transitions sleep state to 'asleep' if resident is occupied in room with sustained night inactivity."""
@@ -214,7 +213,7 @@ class PresenceCEPWorker:
         if room_state == "vacated":
             return
 
-        current_hour = datetime.now().hour
+        current_hour = app_clock.now().hour
         if self.sleep_start_hour > self.sleep_end_hour:
             is_night_window = current_hour >= self.sleep_start_hour or current_hour < self.sleep_end_hour
         else:
@@ -252,7 +251,7 @@ class PresenceCEPWorker:
             logger.debug(f"Ignoring unparseable sensor message on topic '{message.topic}': {e}")
             return
 
-        now = time.time()
+        now = app_clock.timestamp()
         user_id = payload.get("user_id", "default_user")
         self._last_active_user_id = user_id
 
@@ -263,6 +262,7 @@ class PresenceCEPWorker:
             if self._sleep_state == "asleep":
                 await self._publish_sleep_state(client, "awake", user_id, now)
 
+        # Add the new event to history
         self._sensor_history.append({
             "room": room,
             "sensor": device_type,
@@ -278,11 +278,18 @@ class PresenceCEPWorker:
             if (now - evt["timestamp"]) <= 60
         ]
 
+        # Only evaluate sequences after adding the new event
         await self._evaluate_sequences(client, now)
 
     async def _evaluate_sequences(self, client: aiomqtt.Client, current_time: float):
         """Checks if recent sensor events satisfy configured sequence steps in order."""
+        # Track if any rule was successfully matched and processed to prevent duplicate processing
+        rule_processed = False
+        
         for rule in self._rules:
+            if rule_processed:
+                break
+                
             sequence = rule.get("sequence", [])
             if not sequence:
                 continue
@@ -296,7 +303,6 @@ class PresenceCEPWorker:
             if matched:
                 # Deduplicate repeated triggers for the same room/state
                 if self._last_published_state.get(target_room) == target_state:
-                    self._sensor_history.clear()
                     break
 
                 self._last_published_state[target_room] = target_state
@@ -317,6 +323,7 @@ class PresenceCEPWorker:
                 )
 
                 self._sensor_history.clear()
+                rule_processed = True
                 break
 
     def _match_sequence(self, sequence: List[Dict[str, Any]], max_window: float, current_time: float):
@@ -340,6 +347,7 @@ class PresenceCEPWorker:
             req_state = step.get("state")
 
             found = False
+            # Start search from the last matched position to maintain order
             for i in range(search_idx, len(relevant_events)):
                 evt = relevant_events[i]
                 name_matches = (req_name is None) or (evt.get("name") == req_name)

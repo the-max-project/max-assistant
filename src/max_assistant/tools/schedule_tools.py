@@ -8,7 +8,7 @@ import asyncio
 import logging
 from typing import Annotated, Optional
 
-from langchain_ollama import ChatOllama
+from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import StructuredTool
 from langgraph.prebuilt import InjectedState
 
@@ -27,7 +27,7 @@ class ScheduleTools(BaseToolProvider):
     def __init__(
             self,
             db_client: Neo4jClient,
-            llm: ChatOllama | None = None,
+            llm: BaseChatModel | None = None,
             event_bus: Optional[LocalEventBus] = None,
     ):
         """

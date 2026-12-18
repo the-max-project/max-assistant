@@ -3,9 +3,15 @@
 import logging
 from uuid import uuid4
 from typing import Dict, Any, Optional
+from max_assistant.clients.llm_factory import extract_response_text
 from max_assistant.config import DEFAULT_USERNAME, TTS_VOICE
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_message_text(message: Any) -> str:
+    """Extracts plain text from a LangChain message across provider formats."""
+    return extract_response_text(message)
 
 
 class Agent:
@@ -86,9 +92,7 @@ class Agent:
                 # Grab the latest unified text message array update response
                 new_messages = final_state.get("messages", [])
                 if new_messages:
-                    last_message = new_messages[-1]
-                    if isinstance(last_message.content, str):
-                        return last_message.content
+                    return _extract_message_text(new_messages[-1])
                 return ""
             else:
                 logger.error(f"Engine returned invalid state type: {type(final_state)}")

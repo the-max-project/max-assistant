@@ -6,26 +6,21 @@ import pytest
 from langchain_core.tools import ToolException
 
 from max_assistant.clients.neo4j_client import Neo4jCircuitBreakerError, Neo4jClientError
-from max_assistant.tools import reminder_tools
 from max_assistant.tools.reminder_tools import ReminderTools
+from max_assistant.utils.clock import app_clock
 
 
 NOW = datetime(2026, 12, 31, 13, 30)
 
 
 @pytest.fixture
-def tools(monkeypatch):
-    class FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return NOW
-
-    monkeypatch.setattr(reminder_tools, "datetime", FixedDatetime)
-    db = MagicMock()
-    db.execute_query = AsyncMock(return_value={"data": [{"task_id": "task-1"}]})
-    scheduler = MagicMock()
-    scheduler.schedule = AsyncMock()
-    return ReminderTools(db, scheduler)
+def tools():
+    with app_clock.override(NOW):
+        db = MagicMock()
+        db.execute_query = AsyncMock(return_value={"data": [{"task_id": "task-1"}]})
+        scheduler = MagicMock()
+        scheduler.schedule = AsyncMock()
+        yield ReminderTools(db, scheduler)
 
 
 @pytest.mark.parametrize(

@@ -1,66 +1,56 @@
 # max-assistant
 
-The core "brain" for the assistant using LangGraph
+The core "brain" for the assistant using LangGraph.
 
-## YAML Configuration
+## Unified LLM Configuration (`llm_config.yaml`)
 
-Starting from version 1.0, Max-Assistant supports external YAML configuration files to customize Ollama model parameters.
+Max-Assistant uses a single, Pydantic-validated `llm_config.yaml` file at the root of this service (`services/max-assistant/llm_config.yaml`) to configure defaults, task profiles, and per-model settings across all LLM suppliers (Ollama, OpenAI, and future providers).
 
-### Configuration File Location
-
-Create a file named `ollama_config.yaml` in the root directory of the max-assistant service (where you run the application):
-
-```
-services/max-assistant/ollama_config.yaml
-```
-
-This is typically the working directory when running the service, which can be:
-- The local directory where `main.py` resides
-- The `services/max-assistant/` subdirectory of the project root
-
-The configuration file supports three sections:
+Secrets (such as `OPENAI_API_KEY`) and deployment endpoints (such as `OLLAMA_BASE_URL` and `OPENAI_BASE_URL`) remain in environment variables—never in YAML.
 
 ### Configuration Format
 
 ```yaml
-# Default model name to use when OLLAMA_MODEL_NAME is not set
-default_model: "gemma4:26B"
-
-# Default settings applied to all models without specific configuration
-default:
+defaults:
   temperature: 0.0
+  max_tokens: 4096
   timeout: 120.0
-  keep_alive: "-1"
-  thinking_level: "balanced"
-  # Additional ChatOllama parameters can be specified in the 'options' section  
-  options:
-    num_ctx: 8192
 
-# Model-specific configurations
-models:
-  llama3:
-    temperature: 0.7
-    timeout: 180.0
-    thinking_level: "detailed"
-    options:
-      num_ctx: 16384
-      numa: true
-  mistral:
-    temperature: 0.3
-    thinking_level: "concise"
-    options:
-      num_ctx: 4096
-      top_k: 50
+profiles:
+  cypher_generation:
+    temperature: 0.0
+    max_tokens: 2048
+    timeout: 90.0
+  playbook_synthesis:
+    temperature: 0.2
+    max_tokens: 4096
+
+providers:
+  ollama:
+    default_model: "gemma4:26B"
+    defaults:
+      reasoning: true
+      provider_options:
+        num_ctx: 32768
+        keep_alive: -1
+    models:
+      gemma4:12B:
+        timeout: 180.0
+        provider_options:
+          num_ctx: 16384
+
+  openai:
+    default_model: "gpt-4o-mini"
+    models:
+      gpt-5:
+        supports_temperature: false
 ```
 
-### Behavior
+### Key Behavior
 
-1. The `OLLAMA_MODEL_NAME` environment variable takes highest priority and overrides any configuration
-2. If no environment variable is set, the `default_model` value is used
-3. Model-specific settings override defaults when a matching model name is found
-4. All parameters in the `options` section are passed directly to the ChatOllama constructor
-5. Any new ChatOllama parameter can be added to options without code changes
+1. **Model selection precedence:** explicit override → `LLM_MODEL` → provider env (`OLLAMA_MODEL_NAME` / `OPENAI_MODEL`) → `providers.<name>.default_model`.
+2. **Parameter merge precedence:** `providers.<name>.models.<model>` → `providers.<name>.defaults` → global `defaults` (with deep merging of `provider_options`).
+3. **Named task profiles:** `profiles:` lets tasks like `cypher_generation` and `playbook_synthesis` be tuned in YAML without changing code, and each `LLMProvider` translates them to its own SDK parameters.
+4. **Custom file path:** Set `LLM_CONFIG_PATH` to point to an alternate YAML file (e.g., in tests or custom deployments).
 
-### Usage
-
-The configuration file is automatically loaded during application startup and respects existing environment variable precedence.
+See [CONFIGURATION.md](./CONFIGURATION.md) for the full list of environment variables and options.

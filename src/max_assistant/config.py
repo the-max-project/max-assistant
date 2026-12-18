@@ -44,6 +44,13 @@ def _parse_float_env(key: str, default: float) -> float:
         logging.warning(f"Invalid float configuration for '{key}'='{val}'. Defaulting to {default}.")
         return default
 
+
+def _parse_bool_env(key: str, default: bool = False) -> bool:
+    val = os.getenv(key)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
 # --- Server Configuration ---
 
 HOST = os.getenv("HOST", "127.0.0.1")
@@ -67,9 +74,16 @@ SHUTDOWN_TIMEOUT = _parse_float_env("SHUTDOWN_TIMEOUT", 5.0)
 QUEUE_GET_TIMEOUT = _parse_float_env("QUEUE_GET_TIMEOUT", 1.0)
 MESSAGE_PRUNING_LIMIT = _parse_int_env("MESSAGE_PRUNING_LIMIT", 10)
 
-# --- Core Service Topologies (Ollama, Neo4j, STT) ---
+# --- Core Service Topologies (LLM, Neo4j, STT) ---
 
-OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "llama3")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
+LLM_MODEL = os.getenv("LLM_MODEL", "")
+LLM_CONFIG_PATH = os.getenv("LLM_CONFIG_PATH", "")
+OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+
+OLLAMA_MODEL_NAME = os.getenv("OLLAMA_MODEL_NAME", "")
 OLLAMA_BASE_URL = _get_required_env("OLLAMA_BASE_URL", "http://localhost:11434")
 
 NEO4J_URI = _get_required_env("NEO4J_URI", "bolt://localhost:7687")
@@ -83,3 +97,9 @@ STT_WEBSOCKET_URL = os.getenv("STT_WEBSOCKET_URL", "ws://stt/ws")
 GOOGLE_SENDER_EMAIL = os.getenv("GOOGLE_SENDER_EMAIL", "")
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
+
+# --- Demo / Manual Testing Controls (disabled by default) ---
+
+ENABLE_DEMO_CONTROLS = _parse_bool_env("ENABLE_DEMO_CONTROLS", False)
+DEMO_START_TIME = os.getenv("DEMO_START_TIME", "").strip()
+DEMO_CLOCK_SCALE = _parse_float_env("DEMO_CLOCK_SCALE", 1.0)

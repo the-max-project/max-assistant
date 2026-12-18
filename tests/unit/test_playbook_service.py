@@ -17,6 +17,7 @@ def mock_db_client():
 @pytest.fixture
 def mock_llm():
     llm = MagicMock()
+    llm.bind.return_value = llm
     llm.ainvoke = AsyncMock()
     return llm
 
@@ -151,7 +152,7 @@ async def test_get_or_create_uses_existing_or_generates(playbook_service):
     playbook_service.generate_daily_playbook.assert_not_awaited()
     assert await playbook_service.get_or_create_playbook("u1", now) is existing
     playbook_service.get_playbook.assert_awaited_with(user_id="u1", target_date="2026-11-17")
-    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="u1", current_dt=now)
+    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="u1", current_dt=now, force=False)
 
 
 @pytest.mark.asyncio
@@ -292,9 +293,13 @@ async def test_event_routes_single_user_and_all_users(playbook_service, mock_eve
     playbook_service.generate_daily_playbook = AsyncMock()
     playbook_service.generate_for_all_users = AsyncMock()
     await playbook_service.on_playbook_generate("playbook.generate", {"date": now.isoformat(), "user_id": 42})
-    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="42", current_dt=now)
+    playbook_service.generate_daily_playbook.assert_awaited_once_with(user_id="42", current_dt=now, force=False)
     await playbook_service.on_playbook_generate("playbook.generate", {"date": now.isoformat()})
-    playbook_service.generate_for_all_users.assert_awaited_once_with(current_dt=now)
+    playbook_service.generate_for_all_users.assert_awaited_once_with(current_dt=now, force=False)
+    await playbook_service.on_playbook_generate(
+        "playbook.generate", {"date": now.isoformat(), "user_id": 42, "force": True}
+    )
+    playbook_service.generate_daily_playbook.assert_awaited_with(user_id="42", current_dt=now, force=True)
 
 
 @pytest.mark.asyncio
@@ -410,3 +415,72 @@ async def test_sync_daily_playbook_adds_new_appointment_and_preserves_declined_a
     # 3. Prep reminder scheduled for the newly added appointment (16:00 - 30m = 15:30)
     playbook_service.create_and_schedule_task.assert_awaited_once()
     assert playbook_service.create_and_schedule_task.await_args.kwargs["due_dt"] == datetime(2026, 11, 17, 15, 30)
+
+
+@pytest.mark.asyncio
+async def test_sync_daily_playbook_matches_hhmm_against_hhmmss_without_churn(
+    playbook_service, mock_db_client, mock_time_scheduler
+):
+    """LLM items ('14:00') and Neo4j items ('14:00:00') must reconcile as identical without expiring/re-adding."""
+    now = datetime(2026, 11, 8, 8, 15)
+    existing_pb = DailyPlaybook(
+        id="pb-u1-2026-11-08",
+        user_id="u1",
+        date="2026-11-08",
+        morning_summary="Good morning! You have a Haircut at 2:00 PM today.",
+        items=[
+            PlaybookItem(
+                id="item-haircut",
+                category="REQUIRED",
+                title="Haircut",
+                summary="Haircut at 14:00",
+                event_time="14:00",
+                status="SCHEDULED",
+                priority=10,
+            ),
+            PlaybookItem(
+                id="item-breakfast",
+                category="MEAL",
+                title="Breakfast",
+                summary="Breakfast at 09:00",
+                event_time="9:00",
+                status="SCHEDULED",
+                priority=8,
+            ),
+        ],
+    )
+
+    playbook_service.get_playbook = AsyncMock(return_value=existing_pb)
+    playbook_service._load_care_config = AsyncMock(return_value=CareAdminConfig())
+    playbook_service._gather_daily_context = AsyncMock(return_value={
+        "appointments": [{"id": "2", "title": "Haircut", "time": "14:00:00"}],
+        "routines": [{"id": "1", "title": "Breakfast", "time": "09:00:00", "type": "meal"}],
+        "family_messages": [],
+        "family_news": [],
+    })
+    playbook_service.create_and_schedule_task = AsyncMock()
+
+    await playbook_service.sync_daily_playbook("u1", now)
+
+    mock_db_client.execute_query.assert_not_awaited()
+    mock_time_scheduler.cancel_tasks.assert_not_called()
+    playbook_service.create_and_schedule_task.assert_not_awaited()
+
+
+def test_item_sync_key_normalizes_event_time_formats():
+    a = PlaybookItem(id="1", category="REQUIRED", title="Haircut", summary="", event_time="14:00")
+    b = PlaybookItem(id="2", category="REQUIRED", title=" haircut ", summary="", event_time="14:00:00")
+    c = PlaybookItem(id="3", category="REQUIRED", title="HAIRCUT", summary="", event_time="2:00 PM")
+    assert PlaybookService._item_sync_key(a) == PlaybookService._item_sync_key(b) == PlaybookService._item_sync_key(c)
+
+
+@pytest.mark.asyncio
+async def test_synthesis_prompt_requires_mentioning_required_appointments(playbook_service, mock_llm):
+    mock_llm.ainvoke.return_value.content = json.dumps({
+        "morning_summary": "Good morning! You have a Haircut at 2:00 PM today.",
+        "items": [],
+    })
+    await playbook_service._synthesize_with_llm("u1", "2026-11-08", CareAdminConfig(), {})
+    system_prompt = mock_llm.ainvoke.await_args.args[0][0].content
+    assert "morning_summary" in system_prompt
+    assert "REQUIRED appointments" in system_prompt

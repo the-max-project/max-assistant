@@ -13,6 +13,7 @@ from langgraph.prebuilt import InjectedState
 
 from max_assistant.services.playbook_service import PlaybookService
 from max_assistant.tools.base_provider import BaseToolProvider
+from max_assistant.utils.clock import app_clock
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class PlaybookTools(BaseToolProvider):
         that have already passed, and returns the current summary and remaining schedule.
         """
         user_id = self._get_verified_user_id(user_info)
-        current_dt = datetime.now()
+        current_dt = app_clock.now()
 
         playbook, items = await self.playbook_service.get_remaining_items(user_id, current_dt)
 
@@ -75,21 +76,23 @@ class PlaybookTools(BaseToolProvider):
             accepted: True if the user wants to attend/participate, False if they decline.
         """
         user_id = self._get_verified_user_id(user_info)
+        clean_item_id = str(item_id).strip()
         new_status = "ACCEPTED" if accepted else "DECLINED"
-        now = datetime.now()
+        now = app_clock.now()
 
         # language=Cypher
         query = """
                 MATCH (u:User {id: $user_id})-[:HAS_PLAYBOOK]->(:Playbook)-[:HAS_ITEM]->(pi:PlaybookItem {id: $item_id})
                 SET pi.status = $new_status, pi.updated_at = datetime($updated_at)
-                RETURN pi.title AS title,
+                RETURN pi.id AS id,
+                       pi.title AS title,
                        pi.event_time AS event_time,
                        coalesce(pi.lead_minutes, 15) AS lead_minutes,
                        coalesce(pi.validity_minutes, 45) AS validity_minutes
                 """
         res = await self.db_client.execute_query(query, {
             "user_id": user_id,
-            "item_id": item_id,
+            "item_id": clean_item_id,
             "new_status": new_status,
             "updated_at": now.isoformat(),
         })
@@ -99,6 +102,7 @@ class PlaybookTools(BaseToolProvider):
             return json.dumps({"error": "Playbook item not found."})
 
         item = data[0]
+        matched_item_id = str(item.get("id") or clean_item_id)
         if accepted and item.get("event_time"):
             event_dt = PlaybookService.resolve_event_datetime(now.date(), str(item["event_time"]))
             if event_dt:
@@ -113,7 +117,7 @@ class PlaybookTools(BaseToolProvider):
                     )
                     await self.playbook_service.create_and_schedule_task(
                         user_id=user_id,
-                        playbook_item_id=item_id,
+                        playbook_item_id=matched_item_id,
                         text=text,
                         due_dt=due_dt,
                         validity_minutes=validity_minutes,

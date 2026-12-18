@@ -15,9 +15,16 @@ import sys
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket
 
-from max_assistant.config import PORT, HOST
+from max_assistant.config import (
+    PORT,
+    HOST,
+    ENABLE_DEMO_CONTROLS,
+    DEMO_START_TIME,
+    DEMO_CLOCK_SCALE,
+)
 from max_assistant.app_services import AppServices
 from max_assistant.connection_manager import ConnectionManager
+from max_assistant.dev_controls import apply_demo_clock_startup, create_dev_router
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +57,14 @@ async def lifespan(fastapi_app: FastAPI):
         # Initialize Service Singletons
         services = await AppServices.create()
         fastapi_app.state.app_services = services
+
+        # Optional demo/manual-testing simulated clock startup (before scheduler starts)
+        if ENABLE_DEMO_CONTROLS and DEMO_START_TIME:
+            await apply_demo_clock_startup(
+                services.db_client,
+                start_time=DEMO_START_TIME,
+                scale=DEMO_CLOCK_SCALE,
+            )
 
         # Start the Persistent Time Scheduler (Priority Heap hydrated from Neo4j)
         logger.info("Starting PersistentTimeScheduler...")
@@ -109,6 +124,10 @@ async def lifespan(fastapi_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+if ENABLE_DEMO_CONTROLS:
+    app.include_router(create_dev_router())
+    logger.warning("DEMO CONTROLS ENABLED: /dev/clock and /dev/events endpoints are active.")
 
 
 @app.get("/health")

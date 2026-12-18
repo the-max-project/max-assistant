@@ -39,6 +39,7 @@ COPY --chown=appuser:appuser src/ ./src
 COPY --chown=appuser:appuser pyproject.toml .
 COPY --chown=appuser:appuser requirements.txt .
 COPY --chown=appuser:appuser log_config.json .
+COPY --chown=appuser:appuser llm_config.yaml .
 
 USER appuser
 

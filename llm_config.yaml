@@ -1,0 +1,53 @@
+# Unified LLM configuration for Max-Assistant.
+# Secrets (API keys) and deployment endpoints belong in environment variables, not here.
+
+defaults:
+  temperature: 0.0
+  max_tokens: 4096
+  timeout: 120.0
+
+profiles:
+  cypher_generation:
+    temperature: 0.0
+    max_tokens: 2048
+    timeout: 90.0
+  playbook_synthesis:
+    temperature: 0.0
+    max_tokens: 4096
+
+providers:
+  ollama:
+    default_model: "gemma4:26B"
+    defaults:
+      reasoning: true
+      provider_options:
+        num_ctx: 32768
+        keep_alive: -1
+    models:
+      gemma4:12B:
+        timeout: 180.0
+        reasoning: true
+        provider_options:
+          num_ctx: 16384
+      llama3.1:8b-instruct:
+        reasoning: false
+      gemma4:26B:
+        reasoning: true
+      mistral:7b-instruct-v0.3-q5_K_M:
+        reasoning: false
+
+  openai:
+    default_model: "gpt-6-luna"
+    models:
+      gpt-5:
+        supports_temperature: false
+      gpt-5-mini:
+        supports_temperature: false
+      gpt-5.4:
+        supports_temperature: false
+      gpt-5-chat-latest:
+        supports_temperature: true
+      o3-mini:
+        supports_temperature: false
+      o4-mini:
+        supports_temperature: false

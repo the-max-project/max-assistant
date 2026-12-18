@@ -6,7 +6,7 @@ import socket
 from urllib import request
 import pytest
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 
 import yaml
 from dotenv import load_dotenv
@@ -36,13 +36,29 @@ if local_env.exists():
 else:
     print(f"[TEST SETUP] Warning: Root env file not found at {local_env}")
 
+from tests.function.time_utils import fetch_data_epoch
 from tests.function.validators import build_steps_from_yaml
-from max_assistant.config import OLLAMA_MODEL_NAME, NEO4J_URI, OLLAMA_BASE_URL
+from max_assistant.clients.llm_factory import load_llm_config
+from max_assistant.clients.neo4j_client import Neo4jClient
+from max_assistant.config import (
+    OLLAMA_MODEL_NAME,
+    NEO4J_URI,
+    NEO4J_USERNAME,
+    NEO4J_PASSWORD,
+    OLLAMA_BASE_URL,
+    LLM_PROVIDER,
+)
+
+DEFAULT_OLLAMA_MODEL = load_llm_config().resolve_model_name(
+    "ollama",
+    provider_env_model_name=OLLAMA_MODEL_NAME,
+    fallback="gemma4:e4b",
+)
 
 # Define models to test (override via env var or list here)
 MODELS_TO_TEST = [
     model.strip()
-    for model in os.getenv("TEST_MODELS", OLLAMA_MODEL_NAME).split(",")
+    for model in os.getenv("TEST_MODELS", DEFAULT_OLLAMA_MODEL).split(",")
 ]
 
 SEMANTIC_VALIDATOR_MODEL = os.getenv("SEMANTIC_VALIDATOR_MODEL")
@@ -122,15 +138,33 @@ def ensure_required_services_are_alive():
         )
 
     # 3. Audit Target LLM Availability
-    missing_models = [m for m in MODELS_TO_TEST if not verify_ollama_model_pulled(OLLAMA_BASE_URL, m)]
-    if missing_models:
-        pytest.exit(
-            f"\n❌ The following models are not pulled in Ollama: {missing_models}\n"
-            f"Please run `ollama pull <model>` for missing models.\n",
-            returncode=1
-        )
+    if LLM_PROVIDER == "ollama":
+        missing_models = [m for m in MODELS_TO_TEST if not verify_ollama_model_pulled(OLLAMA_BASE_URL, m)]
+        if missing_models:
+            pytest.exit(
+                f"\n❌ The following models are not pulled in Ollama: {missing_models}\n"
+                f"Please run `ollama pull <model>` for missing models.\n",
+                returncode=1
+            )
+    else:
+        print(f"[INFO] Skipping OLLAMA model verification for {LLM_PROVIDER} provider")
 
     print("[PRE-FLIGHT] Environment checks healthy. Launching framework test grid.\n")
+
+
+@pytest.fixture(scope="session")
+def data_epoch() -> date:
+    """Fetches the seed dataset epoch from Neo4j once per functional test session."""
+    async def _load() -> date:
+        client = await Neo4jClient.create(NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD)
+        try:
+            return await fetch_data_epoch(client)
+        finally:
+            await client.close()
+
+    epoch = asyncio.run(_load())
+    print(f"\n[PRE-FLIGHT] Resolved Neo4j dataset epoch: {epoch.isoformat()} ({epoch.strftime('%A')})")
+    return epoch
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -145,7 +179,7 @@ def cleanup_ollama_models_at_session_end():
 
     # 2. Teardown: Runs after all test suites and scenarios complete
 
-    from tests.function.test_runner import unload_ollama_model, get_active_model
+    from tests.function.test_runner import unload_model, get_active_model
 
     print("\n" + "=" * 80)
     print(" [TEARDOWN] Evicting active test runner & validator models from VRAM...")
@@ -161,13 +195,13 @@ def cleanup_ollama_models_at_session_end():
             models_to_evict.add(last_active)
 
         # (b) The semantic validator model if configured/used
-        validator_model = SEMANTIC_VALIDATOR_MODEL or OLLAMA_MODEL_NAME
+        validator_model = SEMANTIC_VALIDATOR_MODEL or DEFAULT_OLLAMA_MODEL
         if validator_model:
             models_to_evict.add(validator_model)
 
         # Evict each model
         for model in models_to_evict:
-            await unload_ollama_model(model, base_url=OLLAMA_BASE_URL)
+            await unload_model(model, provider=LLM_PROVIDER, base_url=OLLAMA_BASE_URL)
 
     try:
         # Run asynchronous unload call within teardown

@@ -1,3 +1,4 @@
+from datetime import datetime
 import asyncio
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -6,6 +7,7 @@ import aiomqtt
 import pytest
 
 from max_assistant.services.presence_cep import PresenceCEPWorker
+from max_assistant.utils.clock import app_clock
 
 
 @pytest.fixture
@@ -610,10 +612,8 @@ class TestPresenceCEPWorker:
         presence_cep_worker._sleep_state = "awake"
         presence_cep_worker._last_sleep_activity = 100.0  # Long ago
         
-        # Mock datetime to be within sleep hours (22-7)
-        with patch('max_assistant.services.presence_cep.datetime') as mock_datetime:
-            mock_datetime.now.return_value.hour = 23  # Within night window
-            
+        # Fix application clock within sleep hours (22-7)
+        with app_clock.override(datetime(2026, 12, 21, 23, 0, 0)):
             mock_client_instance = AsyncMock()
             await presence_cep_worker._evaluate_sleep_onset(mock_client_instance, 2000.0)
 

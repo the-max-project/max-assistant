@@ -18,7 +18,7 @@ if Neo4jSaver is None:
     print("   python3 -c 'import langchain_neo4j; print(langchain_neo4j.__file__)'\n")
     sys.exit(1)
 
-from local_config import init_environment
+from max_assistant.scripts.local_config import init_environment
 
 init_environment(True)
 

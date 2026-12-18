@@ -83,11 +83,11 @@
   filename: "appointments.csv"
   query: |
         UNWIND $data AS row
-        WITH row, 
-             date() + duration.between(date('2025-11-03'), date(row.date)) AS calculatedDate       
+        WITH row,
+             date($epoch) + duration.inDays(date('2025-11-03'), date(row.date)) AS calculatedDate
         MERGE (a:Appointment {id: row.id})
-        SET a.date = calculatedDate, 
-            a.title = row.title, 
+        SET a.date = calculatedDate,
+            a.title = row.title,
             a.time = localtime(row.time),
             a.duration = toInteger(row.duration),
             a.details = row.details

@@ -2,13 +2,13 @@
 # Licensed under the MIT License. See LICENSE for more details.
 import asyncio
 import heapq
-import time
 from datetime import datetime, timedelta
 import logging
-from typing import Iterable
+from typing import Iterable, Optional
 
 from max_assistant.clients.neo4j_client import Neo4jClientError, Neo4jCircuitBreakerError
 from max_assistant.events.bus import TOPIC_PLAYBOOK_GENERATE
+from max_assistant.utils.clock import AppClock, app_clock
 
 logger = logging.getLogger(__name__)
 
@@ -16,19 +16,53 @@ logger = logging.getLogger(__name__)
 class PersistentTimeScheduler:
     """Heap-based priority timer that evaluates validity and context before firing."""
 
-    def __init__(self, db_client, event_bus, playbook_hour: int = 5, playbook_minute: int = 30):
+    def __init__(
+        self,
+        db_client,
+        event_bus,
+        playbook_hour: int = 5,
+        playbook_minute: int = 30,
+        clock: AppClock = app_clock,
+    ):
         self.db_client = db_client
         self.event_bus = event_bus
         self.playbook_hour = playbook_hour
         self.playbook_minute = playbook_minute
+        self.clock = clock
         # Heap item: (due_epoch, task_id, user_id, text, expires_epoch, can_wake_user)
         self._heap = []
         self._cancelled_task_ids: set[str] = set()
         self._wake_event = asyncio.Event()
         self._cron_wake_event = asyncio.Event()
         self._running = False
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._loop_task: asyncio.Task | None = None
         self._cron_task: asyncio.Task | None = None
+
+    def _on_clock_changed(self) -> None:
+        """Thread-safe clock-change listener that wakes scheduler loops immediately."""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is loop:
+                self.wake()
+            else:
+                loop.call_soon_threadsafe(self.wake)
+        else:
+            self.wake()
+
+    async def _wait_for_event(self, event: asyncio.Event, simulated_seconds: float) -> None:
+        timeout = self.clock.scaled_delay(simulated_seconds)
+        if timeout is None:
+            await event.wait()
+            return
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            pass
 
     def wake(self) -> None:
         """Signals the scheduler loop to immediately re-evaluate deferred tasks."""
@@ -64,24 +98,28 @@ class PersistentTimeScheduler:
         if self._running:
             return
         self._running = True
+        self._loop = asyncio.get_running_loop()
+        self.clock.add_listener(self._on_clock_changed)
         await self._hydrate_from_neo4j()
         self._loop_task = asyncio.create_task(self._run_loop())
         self._cron_task = asyncio.create_task(self._daily_playbook_cron_loop())
 
     async def stop(self):
         self._running = False
+        self.clock.remove_listener(self._on_clock_changed)
         self._wake_event.set()
         self._cron_wake_event.set()
         if self._loop_task:
             self._loop_task.cancel()
         if self._cron_task:
             self._cron_task.cancel()
+        self._loop = None
 
     async def _daily_playbook_cron_loop(self):
         """Fires `playbook.generate` once daily at the configured pre-wake time (default 05:30)."""
         last_generated_date: str | None = None
         while self._running:
-            now = datetime.now()
+            now = self.clock.now()
             target = now.replace(
                 hour=self.playbook_hour,
                 minute=self.playbook_minute,
@@ -97,9 +135,10 @@ class PersistentTimeScheduler:
                     )
                 target = target + timedelta(days=1)
 
-            sleep_seconds = max(1.0, (target - datetime.now()).total_seconds())
+            sleep_seconds = max(1.0, (target - self.clock.now()).total_seconds())
+            self._cron_wake_event.clear()
             try:
-                await asyncio.sleep(sleep_seconds)
+                await self._wait_for_event(self._cron_wake_event, sleep_seconds)
             except asyncio.CancelledError:
                 break
 
@@ -150,7 +189,7 @@ class PersistentTimeScheduler:
                 await self._wake_event.wait()
                 continue
 
-            now = time.time()
+            now = self.clock.timestamp()
             due_ts, task_id, user_id, text, exp_ts, can_wake = self._heap[0]
 
             if due_ts <= now:
@@ -191,18 +230,12 @@ class PersistentTimeScheduler:
                         f"Task [{task_id}] deferred: presence={is_present}, asleep={is_asleep}, can_wake={can_wake}"
                     )
                     self._wake_event.clear()
-                    try:
-                        # Wait 30 seconds or until woken by a presence/state transition
-                        await asyncio.wait_for(self._wake_event.wait(), timeout=30.0)
-                    except asyncio.TimeoutError:
-                        pass
+                    # Wait 30 simulated seconds or until woken by a presence/state/clock transition
+                    await self._wait_for_event(self._wake_event, 30.0)
             else:
                 sleep_delay = due_ts - now
                 self._wake_event.clear()
-                try:
-                    await asyncio.wait_for(self._wake_event.wait(), timeout=sleep_delay)
-                except asyncio.TimeoutError:
-                    pass
+                await self._wait_for_event(self._wake_event, sleep_delay)
 
     async def _get_user_state(self, user_id: str) -> dict:
         # language=Cypher
